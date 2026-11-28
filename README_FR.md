@@ -11,6 +11,8 @@
 </div>
 
 > Ce dépôt est la CLI Pake, open source et gratuite, et tout ce qui suit reste gratuit. Vous préférez une interface graphique ? L'application de bureau Pake se télécharge séparément sur [pake.run](https://pake.run/), son seul site officiel. Elle crée des apps depuis une galerie prête à l'emploi ou n'importe quelle URL, sans Node.js ni Rust, avec les réglages, les mises à jour et des apps distinctes pour d'autres comptes dans une seule fenêtre. `pnpm install -g pake-cli` n'installe que la CLI.
+>
+> Black Friday : l'application de bureau Pake est à -20 % jusqu'au 30 novembre, $15.20 au lieu de $19, appliqué automatiquement au paiement, sans code.
 
 ## Fonctionnalités
 

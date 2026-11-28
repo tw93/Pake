@@ -11,6 +11,8 @@
 </div>
 
 > This repo is the free open-source Pake CLI, and everything below stays free. Prefer a graphical app? The Pake desktop app is a separate download from [pake.run](https://pake.run/), its only official site. It makes apps from a ready-made gallery or any URL without Node.js or Rust, with settings, updates and separate apps for other accounts in one window. `pnpm install -g pake-cli` installs the CLI only.
+>
+> Black Friday: the Pake desktop app is 20% off through November 30, $15.20 instead of $19, applied at checkout with no code.
 
 ## Features
 

@@ -11,6 +11,8 @@
 </div>
 
 > Dieses Repository ist die kostenlose Open-Source-Pake-CLI, und alles unten bleibt kostenlos. Lieber eine grafische App? Die Pake-Desktop-App gibt es separat auf [pake.run](https://pake.run/), der einzigen offiziellen Website. Sie erstellt Apps aus einer fertigen Galerie oder aus jeder URL, ohne Node.js oder Rust, mit Einstellungen, Updates und eigenen Apps für weitere Konten in einem Fenster. `pnpm install -g pake-cli` installiert nur die CLI.
+>
+> Black Friday: Die Pake-Desktop-App kostet bis zum 30. November 20 % weniger, $15.20 statt $19, automatisch an der Kasse und ohne Code.
 
 ## Funktionen
 
