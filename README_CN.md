@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> 这个仓库是免费开源的 Pake CLI，下面的内容都一直免费。喜欢图形界面的话，Pake 桌面版要从唯一的官网 [pake.run](https://pake.run/zh) 单独下载。桌面版不用装 Node.js 和 Rust，从精选里选一个或者粘贴网址就能做好应用，改设置、更新应用和给不同账号做独立应用都在同一个窗口里。黑五期间桌面版打 8 折，到 11 月 30 日。`pnpm install -g pake-cli` 只会安装命令行工具。
+> 这个仓库是免费开源的 Pake CLI，`pnpm install -g pake-cli` 只会安装它，想用图形界面可以单独下载 [Pake 桌面版](https://pake.run/zh)，黑五 8 折到 11 月 30 日。
 
 ## 特性
 

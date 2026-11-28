@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> このリポジトリは無料のオープンソース版 Pake CLI で、以下の内容はずっと無料です。GUI で使いたい場合は、Pake デスクトップ版を唯一の公式サイト [pake.run](https://pake.run/) から別途ダウンロードできます。Node.js や Rust をインストールせずに、ギャラリーから選ぶか URL を貼り付けるだけでアプリを作れ、設定の変更、アプリの更新、アカウントごとの別アプリ作成も一つのウィンドウで行えます。ブラックフライデーは 11 月 30 日まで 20% オフです。`pnpm install -g pake-cli` でインストールされるのは CLI だけです。
+> このリポジトリは無料のオープンソース Pake CLI で、`pnpm install -g pake-cli` でインストールされるのは CLI だけです。GUI で使いたい場合は [Pake デスクトップ版](https://pake.run/) を別途ダウンロードでき、ブラックフライデーは 11 月 30 日まで 20% オフです。
 
 ## 特徴
 

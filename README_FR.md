@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> Ce dépôt est la CLI Pake, open source et gratuite, et tout ce qui suit reste gratuit. Vous préférez une interface graphique ? L'application de bureau Pake se télécharge séparément sur [pake.run](https://pake.run/), son seul site officiel. Elle crée des apps depuis une galerie prête à l'emploi ou n'importe quelle URL, sans Node.js ni Rust, avec les réglages, les mises à jour et des apps distinctes pour d'autres comptes dans une seule fenêtre. Pour le Black Friday, elle est à -20 % jusqu'au 30 novembre. `pnpm install -g pake-cli` n'installe que la CLI.
+> Ce dépôt est la CLI Pake, open source et gratuite, et `pnpm install -g pake-cli` n'installe que la CLI. Vous préférez une app graphique ? L'[application de bureau Pake](https://pake.run/) se télécharge séparément, à -20 % pour le Black Friday jusqu'au 30 novembre.
 
 ## Fonctionnalités
 
