@@ -10,9 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> 這個倉庫是免費開源的 Pake CLI，下面的內容都一直免費。喜歡圖形介面的話，Pake 桌面版要從唯一的官網 [pake.run](https://pake.run/zh) 另外下載。桌面版不用裝 Node.js 和 Rust，從精選裡選一個或者貼上網址就能做好應用，改設定、更新應用和為不同帳號做獨立應用都在同一個視窗裡。`pnpm install -g pake-cli` 只會安裝命令列工具。
->
-> 黑五期間 Pake 桌面版打 8 折，$19 降到 $15.20，結帳時自動套用不用輸入優惠碼，到 11 月 30 日結束。
+> 這個倉庫是免費開源的 Pake CLI，下面的內容都一直免費。喜歡圖形介面的話，Pake 桌面版要從唯一的官網 [pake.run](https://pake.run/zh) 另外下載。桌面版不用裝 Node.js 和 Rust，從精選裡選一個或者貼上網址就能做好應用，改設定、更新應用和為不同帳號做獨立應用都在同一個視窗裡。黑五期間桌面版打 8 折，到 11 月 30 日。`pnpm install -g pake-cli` 只會安裝命令列工具。
 
 ## 特性
 

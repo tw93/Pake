@@ -10,9 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> Dieses Repository ist die kostenlose Open-Source-Pake-CLI, und alles unten bleibt kostenlos. Lieber eine grafische App? Die Pake-Desktop-App gibt es separat auf [pake.run](https://pake.run/), der einzigen offiziellen Website. Sie erstellt Apps aus einer fertigen Galerie oder aus jeder URL, ohne Node.js oder Rust, mit Einstellungen, Updates und eigenen Apps für weitere Konten in einem Fenster. `pnpm install -g pake-cli` installiert nur die CLI.
->
-> Black Friday: Die Pake-Desktop-App kostet bis zum 30. November 20 % weniger, $15.20 statt $19, automatisch an der Kasse und ohne Code.
+> Dieses Repository ist die kostenlose Open-Source-Pake-CLI, und alles unten bleibt kostenlos. Lieber eine grafische App? Die Pake-Desktop-App gibt es separat auf [pake.run](https://pake.run/), der einzigen offiziellen Website. Sie erstellt Apps aus einer fertigen Galerie oder aus jeder URL, ohne Node.js oder Rust, mit Einstellungen, Updates und eigenen Apps für weitere Konten in einem Fenster. Zum Black Friday ist sie bis 30. November 20 % günstiger. `pnpm install -g pake-cli` installiert nur die CLI.
 
 ## Funktionen
 
