@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> 這個倉庫是免費開源的 Pake CLI，`pnpm install -g pake-cli` 只會安裝它，想用圖形介面可以另外下載 [Pake 桌面版](https://pake.run/zh)，現在黑五 8 折。
+> 這個倉庫是免費開源的 Pake CLI，`pnpm install -g pake-cli` 只會安裝它，想用圖形介面可以另外下載 [Pake 桌面版](https://pake.run/zh)，功能更多也更易用，現在黑五 8 折。
 
 ## 特性
 

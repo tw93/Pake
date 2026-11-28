@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> このリポジトリは無料のオープンソース Pake CLI で、`pnpm install -g pake-cli` でインストールされるのは CLI だけです。GUI で使いたい場合は [Pake デスクトップ版](https://pake.run/) を別途ダウンロードでき、現在ブラックフライデーで 20% オフです。
+> このリポジトリは無料のオープンソース Pake CLI で、`pnpm install -g pake-cli` でインストールされるのは CLI だけです。GUI で使いたい場合は [Pake デスクトップ版](https://pake.run/) を別途ダウンロードでき、機能が多くより使いやすく、現在ブラックフライデーで 20% オフです。
 
 ## 特徴
 
