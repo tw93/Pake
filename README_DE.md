@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> Dieses Repository ist die kostenlose Open-Source-Pake-CLI, und `pnpm install -g pake-cli` installiert nur die CLI. Lieber eine grafische App? Die [Pake-Desktop-App](https://pake.run/) gibt es separat, zum Black Friday bis 30. November 20 % günstiger.
+> Dieses Repository ist die kostenlose Open-Source-Pake-CLI, und `pnpm install -g pake-cli` installiert nur die CLI. Die [Pake-Desktop-App](https://pake.run/) gibt es separat (zum Black Friday bis 30. November 20 % günstiger).
 
 ## Funktionen
 
