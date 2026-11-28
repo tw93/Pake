@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> 이 저장소는 무료 오픈소스 Pake CLI이며 `pnpm install -g pake-cli`는 CLI만 설치합니다. 그래픽 앱은 [Pake 데스크톱 앱](https://pake.run/)으로 따로 받을 수 있고, 블랙 프라이데이에는 11월 30일까지 20% 할인됩니다.
+> 이 저장소는 무료 오픈소스 Pake CLI이며 `pnpm install -g pake-cli`는 CLI만 설치합니다. 그래픽 앱은 [Pake 데스크톱 앱](https://pake.run/)으로 따로 받을 수 있고, 지금 블랙 프라이데이로 20% 할인 중입니다.
 
 ## 특징
 

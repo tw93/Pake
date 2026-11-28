@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> Ce dépôt est la CLI Pake, open source et gratuite, et `pnpm install -g pake-cli` n'installe que la CLI. L'[application de bureau Pake](https://pake.run/) se télécharge séparément (-20 % pour le Black Friday jusqu'au 30 novembre).
+> Ce dépôt est la CLI Pake, open source et gratuite, et `pnpm install -g pake-cli` n'installe que la CLI. L'[application de bureau Pake](https://pake.run/) se télécharge séparément (-20 % en ce moment pour le Black Friday).
 
 ## Fonctionnalités
 
