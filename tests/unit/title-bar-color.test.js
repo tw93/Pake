@@ -129,6 +129,9 @@ function loadTitleBar({
       for (const fn of docListeners.visibilitychange || []) fn();
       flushTimer();
     },
+    setHiddenQuietly(nextHidden) {
+      context.document.hidden = nextHidden;
+    },
     fireWindowEvent(type, next) {
       if (next) current = next;
       for (const fn of winListeners[type] || []) fn();
@@ -230,5 +233,27 @@ describe("macOS transparent title bar color", () => {
     fireWindowEvent("popstate", [navy, navy, navy]);
     expect(calls).toHaveLength(3);
     expect(calls[2].args).toEqual({ red: 12, green: 24, blue: 48 });
+  });
+
+  it("keeps sampling on page events while hidden, so a window revealed after load is colored", () => {
+    const white = element("255,255,255,255");
+    const dark = element("24,24,28,255");
+    const navy = element("12,24,48,255");
+    const { calls, repaint, fireWindowEvent, tickInterval, setHiddenQuietly } =
+      loadTitleBar({ columns: [white, white, white], hidden: true });
+    expect(calls).toHaveLength(1);
+
+    // The page finishes loading and repaints while its window is still hidden.
+    fireWindowEvent("load", [dark, dark, dark]);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].args).toEqual({ red: 24, green: 24, blue: 28 });
+    repaint([navy, navy, navy]);
+    expect(calls).toHaveLength(3);
+
+    // Revealed without a visibilitychange event: the poll resumes on its own.
+    setHiddenQuietly(false);
+    tickInterval([white, white, white]);
+    expect(calls).toHaveLength(4);
+    expect(calls[3].args).toEqual({ red: 255, green: 255, blue: 255 });
   });
 });

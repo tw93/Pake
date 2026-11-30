@@ -8,7 +8,6 @@
   let lastSent = "";
   let pending = 0;
   let warned = false;
-  let hasSampled = false;
 
   // A 1x1 canvas resolves any CSS color the engine supports (rgb, oklch,
   // color(), named) into sRGB bytes, so modern color syntax is not missed.
@@ -72,9 +71,7 @@
 
   function update() {
     pending = 0;
-    if (hasSampled && document.hidden) return;
     const color = pageTopColor() || themeColor();
-    hasSampled = true;
     if (!color) return;
     const key = `${color.red},${color.green},${color.blue}`;
     if (key === lastSent) return;
@@ -91,7 +88,6 @@
   }
 
   function schedule() {
-    if (hasSampled && document.hidden) return;
     if (!pending) pending = setTimeout(update, 150);
   }
 
@@ -115,8 +111,10 @@
       .matchMedia?.("(prefers-color-scheme: dark)")
       ?.addEventListener?.("change", schedule);
     // Single-page apps repaint their header without touching html or body.
+    // Only this poll rests while the page is hidden; events still sample, so a
+    // window revealed after load is colored.
     setInterval(() => {
-      if (hasSampled && document.hidden) return;
+      if (document.hidden) return;
       schedule();
     }, 1500);
   }
