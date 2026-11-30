@@ -542,8 +542,11 @@ pub fn run_app() {
             Ok(())
         })
         .on_window_event(move |_window, _event| {
-            #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Focused(true) = _event {
+                if _window.label() == "pake" {
+                    app::invoke::resync_title_unread_badge(_window.app_handle());
+                }
+                #[cfg(target_os = "macos")]
                 if let Some(webview) = _window.app_handle().get_webview_window(_window.label()) {
                     app::menu::sync_always_on_top_check(&webview);
                 }

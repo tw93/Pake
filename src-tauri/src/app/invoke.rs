@@ -86,10 +86,32 @@ pub fn parse_title_unread_count(title: &str) -> Option<i64> {
     Some(parsed.min(MAX_BADGE_COUNT))
 }
 
+/// The main window's last document title, read again when the window takes focus.
+static LAST_TITLE: Mutex<String> = Mutex::new(String::new());
+
+/// The title count to keep. A page in the background often flashes its title,
+/// swapping `(1) Inbox` for `New message from ...` every second; a title
+/// without a count clears the badge only while the window is in front, where
+/// the user is reading, so the badge does not blink with the flash.
+fn next_title_count(parsed: i64, previous: i64, focused: bool) -> i64 {
+    if parsed == 0 && !focused {
+        previous
+    } else {
+        parsed
+    }
+}
+
 /// Updates the app unread badge when the main window's document title changes,
 /// unless the page has taken explicit control via `navigator.setAppBadge`.
-pub fn sync_title_unread_badge(app: &AppHandle, title: &str) {
-    let parsed = parse_title_unread_count(title).unwrap_or(0);
+pub fn sync_title_unread_badge(app: &AppHandle, title: &str, focused: bool) {
+    if let Ok(mut last) = LAST_TITLE.lock() {
+        title.clone_into(&mut last);
+    }
+    let parsed = next_title_count(
+        parse_title_unread_count(title).unwrap_or(0),
+        TITLE_BADGE_COUNT.load(Ordering::SeqCst),
+        focused,
+    );
     let previous = TITLE_BADGE_COUNT.swap(parsed, Ordering::SeqCst);
     if EXPLICIT_BADGE_ACTIVE.load(Ordering::SeqCst) {
         return;
@@ -99,6 +121,13 @@ pub fn sync_title_unread_badge(app: &AppHandle, title: &str) {
     if parsed != previous || (parsed == 0 && notif_count == 0) {
         let _ = apply_badge(app, effective);
     }
+}
+
+/// Re-reads the main window's last title once it is in front, so a count the
+/// page dropped while in the background clears when the user comes back.
+pub fn resync_title_unread_badge(app: &AppHandle) {
+    let title = LAST_TITLE.lock().map(|t| t.clone()).unwrap_or_default();
+    sync_title_unread_badge(app, &title, true);
 }
 
 fn apply_badge(app: &AppHandle, count: Option<i64>) -> Result<(), String> {
@@ -1805,6 +1834,17 @@ mod tests {
                 "unexpected count for {non_unread:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_title_without_a_count_clears_the_badge_only_in_front() {
+        // A background page flashing between "(1) Inbox" and a message keeps 1.
+        assert_eq!(next_title_count(0, 1, false), 1);
+        // In front, or once focused again, the count follows the title.
+        assert_eq!(next_title_count(0, 1, true), 0);
+        // New counts always apply, in front or not.
+        assert_eq!(next_title_count(3, 1, false), 3);
+        assert_eq!(next_title_count(2, 5, true), 2);
     }
 
     #[test]

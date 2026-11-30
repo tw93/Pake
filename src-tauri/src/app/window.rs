@@ -1189,7 +1189,11 @@ fn build_window(
         let sync_tab_title = use_native_window_tabbing;
         window_builder = window_builder.on_document_title_changed(move |window, title| {
             if window.label() == "pake" {
-                crate::app::invoke::sync_title_unread_badge(window.app_handle(), &title);
+                crate::app::invoke::sync_title_unread_badge(
+                    window.app_handle(),
+                    &title,
+                    window.is_focused().unwrap_or(true),
+                );
             }
             #[cfg(target_os = "macos")]
             if sync_tab_title && !title.trim().is_empty() {
