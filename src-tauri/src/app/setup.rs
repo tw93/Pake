@@ -26,7 +26,6 @@ const TRAY_EXTENSION_ITEM_PREFIX: &str = "tray_extension_settings:";
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 struct TrayLabels {
     new_window: &'static str,
-    show_or_hide: &'static str,
     hide: &'static str,
     show: &'static str,
     always_on_top: &'static str,
@@ -40,7 +39,6 @@ impl TrayLabels {
         match language {
             UiLanguage::English => TrayLabels {
                 new_window: "New Window",
-                show_or_hide: "Show / Hide",
                 hide: "Hide",
                 show: "Show",
                 always_on_top: "Always on Top",
@@ -50,7 +48,6 @@ impl TrayLabels {
             },
             UiLanguage::SimplifiedChinese => TrayLabels {
                 new_window: "新建窗口",
-                show_or_hide: "显示 / 隐藏",
                 hide: "隐藏",
                 show: "显示",
                 always_on_top: "窗口置顶",
@@ -60,7 +57,6 @@ impl TrayLabels {
             },
             UiLanguage::TraditionalChinese => TrayLabels {
                 new_window: "新增視窗",
-                show_or_hide: "顯示 / 隱藏",
                 hide: "隱藏",
                 show: "顯示",
                 always_on_top: "視窗置頂",
@@ -70,7 +66,6 @@ impl TrayLabels {
             },
             UiLanguage::German => TrayLabels {
                 new_window: "Neues Fenster",
-                show_or_hide: "Ein- / Ausblenden",
                 hide: "Ausblenden",
                 show: "Einblenden",
                 always_on_top: "Immer im Vordergrund",
@@ -80,7 +75,6 @@ impl TrayLabels {
             },
             UiLanguage::French => TrayLabels {
                 new_window: "Nouvelle fenêtre",
-                show_or_hide: "Afficher / Masquer",
                 hide: "Masquer",
                 show: "Afficher",
                 always_on_top: "Toujours au premier plan",
@@ -237,8 +231,6 @@ pub fn set_system_tray(
             })
             .unwrap_or(false);
 
-        let toggle_window =
-            MenuItemBuilder::with_id("tray_toggle_window", labels.show_or_hide).build(app)?;
         let always_on_top =
             CheckMenuItemBuilder::with_id("tray_always_on_top", labels.always_on_top)
                 .checked(initial_on_top)
@@ -273,13 +265,7 @@ pub fn set_system_tray(
         if allow_multi_window {
             builder = builder.item(&new_window);
         }
-        builder = builder.items(&[
-            &toggle_window,
-            &hide_app,
-            &show_app,
-            &sep_first,
-            &always_on_top,
-        ]);
+        builder = builder.items(&[&hide_app, &show_app, &sep_first, &always_on_top]);
         #[cfg(target_os = "windows")]
         if let Some(submenu) = &extensions_submenu {
             builder = builder.item(submenu);
@@ -308,10 +294,6 @@ pub fn set_system_tray(
             match id {
                 "tray_new_window" => {
                     open_additional_window_safe(app);
-                }
-                "tray_toggle_window" => {
-                    cancel_startup_reveal(&menu_revealed);
-                    toggle_all_app_windows(app, _init_fullscreen);
                 }
                 "hide_app" => {
                     // Hide every webview (main + multi-window clones), not only "pake".
@@ -462,7 +444,6 @@ mod tests {
         for language in UiLanguage::all() {
             let labels = TrayLabels::for_language(language);
             assert!(!labels.new_window.is_empty());
-            assert!(!labels.show_or_hide.is_empty());
             assert!(!labels.hide.is_empty());
             assert!(!labels.show.is_empty());
             assert!(!labels.always_on_top.is_empty());
