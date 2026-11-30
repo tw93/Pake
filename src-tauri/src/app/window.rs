@@ -13,10 +13,11 @@ use dispatch::Queue;
 use objc2::MainThreadMarker;
 #[cfg(target_os = "macos")]
 use objc2_web_kit::WKUserContentController;
+#[cfg(not(target_os = "windows"))]
+use std::path::PathBuf;
 #[cfg(target_os = "windows")]
 use std::{os::windows::ffi::OsStrExt, ptr, sync::OnceLock};
 use std::{
-    path::PathBuf,
     str::FromStr,
     sync::atomic::{AtomicU32, Ordering},
 };

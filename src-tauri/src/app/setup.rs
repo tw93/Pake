@@ -4,10 +4,9 @@ use crate::app::window::{
 use crate::cancel_startup_reveal;
 use crate::util::{confirm_clear_cache_and_restart, UiLanguage};
 use std::str::FromStr;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
-};
+#[cfg(target_os = "macos")]
+use std::sync::atomic::Ordering;
+use std::sync::{atomic::AtomicBool, Arc, Mutex};
 use std::time::{Duration, Instant};
 #[cfg(target_os = "windows")]
 use tauri::menu::SubmenuBuilder;
