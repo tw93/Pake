@@ -27,7 +27,8 @@ pub fn resolve_home_url(url_type: &str, url: &str) -> Option<tauri::Url> {
             let base = "http://tauri.localhost";
             #[cfg(not(windows))]
             let base = "tauri://localhost";
-            tauri::Url::parse(&format!("{base}/{url}")).ok()
+            let entry = crate::app::local_site::entry_path(url);
+            tauri::Url::parse(&format!("{base}/{}", entry.to_string_lossy())).ok()
         }
         _ => None,
     }
@@ -205,6 +206,18 @@ mod tests {
         assert!(goes_home("pake"));
         assert!(goes_home("pake-2"), "a Cmd+N clone is the app's own window");
         assert!(!goes_home("pake-popup-3"), "a sign-in popup keeps its page");
+    }
+
+    #[test]
+    fn a_local_home_keeps_hash_question_and_percent_in_the_file_name() {
+        #[cfg(not(windows))]
+        let base = "tauri://localhost";
+        #[cfg(windows)]
+        let base = "http://tauri.localhost";
+        let url = resolve_home_url("local", "chart #1?100%.html").unwrap();
+        assert_eq!(url.as_str(), format!("{base}/chart%20%231%3F100%25.html"));
+        assert_eq!(url.fragment(), None);
+        assert_eq!(url.query(), None);
     }
 
     #[test]

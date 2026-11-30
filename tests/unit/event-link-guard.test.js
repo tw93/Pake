@@ -1400,6 +1400,30 @@ describe("event link guard", () => {
   });
 });
 
+describe("packagedHomeUrl for local apps", () => {
+  it.each([
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 15_5)", "tauri://localhost/"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "http://tauri.localhost/"],
+  ])("escapes #, ? and %% in the entry file name on %s", (userAgent, base) => {
+    const context = loadEventHelpers({ userAgent });
+    context.window.pakeConfig = {
+      url: "chart #1?100%.html",
+      url_type: "local",
+    };
+    const home = context.packagedHomeUrl();
+    expect(home).toBe(`${base}chart #1%3F100%25.html`.replace("#", "%23"));
+    const parsed = new URL(home.replace("tauri://", "http://"));
+    expect(parsed.hash).toBe("");
+    expect(parsed.search).toBe("");
+  });
+
+  it("returns a web app's url unchanged", () => {
+    const context = loadEventHelpers();
+    context.window.pakeConfig = { url: "https://example.com/a?b#c" };
+    expect(context.packagedHomeUrl()).toBe("https://example.com/a?b#c");
+  });
+});
+
 describe("getFilenameFromUrl data URI extension", () => {
   it("maps a structured image subtype to a real extension (svg+xml -> svg)", () => {
     const context = loadEventHelpers();

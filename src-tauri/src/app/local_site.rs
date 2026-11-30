@@ -13,9 +13,6 @@ use std::path::{Component, Path, PathBuf};
 use tauri::utils::assets::{AssetKey, AssetsIter, CspHash};
 use tauri::{Assets, Runtime};
 
-/// `raw` as a path of plain names, or None when it is empty, absolute, or
-/// steps out with `..`. Asset keys arrive percent-decoded, so a request for
-/// `/%2e%2e/secret` reaches this as `../secret`.
 /// The entry page as the path a `WebviewUrl::App` joins onto the app's origin.
 /// That join reads `#` as the start of a fragment and `?` as a query, so
 /// `chart #1.html` would open `chart `; escaped here, they reach the asset
@@ -28,6 +25,9 @@ pub fn entry_path(file: &str) -> PathBuf {
     )
 }
 
+/// `raw` as a path of plain names, or None when it is empty, absolute, or
+/// steps out with `..`. Asset keys arrive percent-decoded, so a request for
+/// `/%2e%2e/secret` reaches this as `../secret`.
 pub fn relative_path(raw: &str) -> Option<PathBuf> {
     let mut path = PathBuf::new();
     for component in Path::new(raw.trim_start_matches(['/', '\\'])).components() {

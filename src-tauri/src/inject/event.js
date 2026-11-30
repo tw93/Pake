@@ -38,7 +38,10 @@ function packagedHomeUrl() {
   const base = /win/i.test(getDesktopPlatform())
     ? "http://tauri.localhost/"
     : "tauri://localhost/";
-  return base + url;
+  // Same escaping as local_site::entry_path, so `chart #1.html` stays one file name.
+  return (
+    base + url.replace(/%/g, "%25").replace(/#/g, "%23").replace(/\?/g, "%3F")
+  );
 }
 
 const shortcuts = {
