@@ -1576,21 +1576,8 @@ describe("extensionless download filenames and native context menu", () => {
     expect(rootFallback).not.toMatch(/\.png$/);
   });
 
-  it("uses image-* extensions only when explicitly requested for images", () => {
+  it("maps a non-image data URI subtype to its extension", () => {
     const context = loadEventHelpers();
-    expect(
-      context.getFilenameFromUrl(
-        "https://cdn.example.com/media/123?format=webp",
-        {
-          isImage: true,
-        },
-      ),
-    ).toMatch(/^image-.*\.webp$/);
-    expect(
-      context.getFilenameFromUrl("https://cdn.example.com/media/123", {
-        isImage: true,
-      }),
-    ).toMatch(/^image-.*\.png$/);
     expect(context.getFilenameFromUrl("data:text/csv;base64,YSwx")).toMatch(
       /^download-.*\.csv$/,
     );

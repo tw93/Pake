@@ -1647,9 +1647,8 @@ function decodeFilenameSegment(segment) {
   }
 }
 
-function getFilenameFromUrl(url, options = {}) {
+function getFilenameFromUrl(url) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const isImage = options?.isImage === true;
 
   if (typeof url === "string" && url.startsWith("data:")) {
     // Read only the MIME type: stop at ';' (params) or ',' (data), whichever
@@ -1691,27 +1690,10 @@ function getFilenameFromUrl(url, options = {}) {
       return segment;
     }
 
-    if (isImage) {
-      const lower = url.toLowerCase();
-      if (/\.(jpe?g)(?:$|[?#&])|[?&]format=jpe?g\b/.test(lower)) {
-        return `image-${timestamp}.jpg`;
-      }
-      if (/\.gif(?:$|[?#&])|[?&]format=gif\b/.test(lower)) {
-        return `image-${timestamp}.gif`;
-      }
-      if (/\.webp(?:$|[?#&])|[?&]format=webp\b/.test(lower)) {
-        return `image-${timestamp}.webp`;
-      }
-      if (/\.svg(?:$|[?#&])|[?&]format=svg\b/.test(lower)) {
-        return `image-${timestamp}.svg`;
-      }
-      return `image-${timestamp}.png`;
-    }
-
     // Leave extensionless link downloads without a fake .png suffix so the
     // Rust download handler can apply Content-Disposition or Content-Type.
     return segment || `download-${timestamp}`;
   } catch (e) {
-    return isImage ? `image-${timestamp}.png` : `download-${timestamp}`;
+    return `download-${timestamp}`;
   }
 }
