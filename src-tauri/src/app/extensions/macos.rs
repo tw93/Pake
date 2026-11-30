@@ -467,7 +467,8 @@ fn loaded(name: &str, extension: Option<Retained<WKWebExtension>>, reason: &str)
 }
 
 /// Opens Pake's page of every loaded extension that has one, out of sight,
-/// and asks each one every `settings::INTERVAL` whether there is news.
+/// and asks each one whether there is news on `settings::next_poll_delay`
+/// (every `settings::INTERVAL` while busy, backing off to `IDLE_INTERVAL`).
 fn start_settings() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;

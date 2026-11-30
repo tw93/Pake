@@ -207,7 +207,8 @@ impl Done {
 }
 
 /// Opens Pake's page of every added extension that has one, out of sight, and
-/// asks each one every `settings::INTERVAL` whether there is news.
+/// asks each one whether there is news on `settings::next_poll_delay`
+/// (every `settings::INTERVAL` while busy, backing off to `IDLE_INTERVAL`).
 fn start_settings(
     app: &AppHandle,
     core: &ICoreWebView2,
