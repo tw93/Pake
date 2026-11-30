@@ -1,45 +1,45 @@
 {
-  "fetched": "2026-11-23",
+  "fetched": "2026-11-30",
   "lists": [
     {
       "group": "ads",
       "title": "EasyList",
-      "version": "202611230312",
+      "version": "202611301540",
       "url": "https://easylist.to/easylist/easylist.txt",
       "license": "https://easylist.to/pages/licence.html",
-      "lines": 79542
+      "lines": 79282
     },
     {
       "group": "trackers",
       "title": "EasyPrivacy",
-      "version": "202611230319",
+      "version": "202611301538",
       "url": "https://easylist.to/easylist/easyprivacy.txt",
       "license": "https://easylist.to/pages/licence.html",
-      "lines": 57596
+      "lines": 57688
     },
     {
       "group": "cookies",
       "title": "AdGuard Cookie Notices filter",
-      "version": "2.1.0.16",
+      "version": "2.1.0.79",
       "url": "https://filters.adtidy.org/extension/ublock/filters/18.txt",
       "license": "https://github.com/AdguardTeam/AdguardFilters/blob/master/LICENSE",
-      "lines": 23955
+      "lines": 24038
     },
     {
       "group": "china",
       "title": "EasyList China",
-      "version": "202611230312",
+      "version": "202611301535",
       "url": "https://easylist-downloads.adblockplus.org/easylistchina.txt",
       "license": "https://easylist.to/pages/licence.html",
-      "lines": 17723
+      "lines": 17804
     },
     {
       "group": "unbreak",
       "title": "uBlock filters – Unbreak",
-      "version": "Sat, 21 Nov 2026 14:22:06 +0000",
+      "version": "Sun, 29 Nov 2026 14:20:31 +0000",
       "url": "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
       "license": "https://github.com/uBlockOrigin/uAssets/blob/master/LICENSE",
-      "lines": 6093
+      "lines": 6097
     }
   ]
 }
