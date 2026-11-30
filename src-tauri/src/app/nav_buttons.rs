@@ -82,6 +82,8 @@ fn labels() -> (&'static str, &'static str) {
         UiLanguage::English => ("Back", "Forward"),
         UiLanguage::SimplifiedChinese => ("返回", "前进"),
         UiLanguage::TraditionalChinese => ("上一頁", "下一頁"),
+        UiLanguage::German => ("Zurück", "Vorwärts"),
+        UiLanguage::French => ("Précédent", "Suivant"),
     }
 }
 

@@ -4,20 +4,26 @@ use crate::util::{
     check_file_or_append, get_download_dir, get_download_message_with_lang,
     sanitize_download_filename, show_toast, MessageType,
 };
+use std::collections::HashMap;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use tauri::http::Method;
 use tauri::{command, AppHandle, Manager, Url, WebviewWindow};
 use tauri_plugin_http::reqwest::header::{
-    HeaderMap, HeaderValue, COOKIE, LOCATION, REFERER, USER_AGENT,
+    HeaderMap, HeaderValue, CONTENT_DISPOSITION, CONTENT_TYPE, COOKIE, LOCATION, REFERER,
+    USER_AGENT,
 };
-use tauri_plugin_http::reqwest::{redirect::Policy, Client, ClientBuilder, Request, Response};
+use tauri_plugin_http::reqwest::{
+    redirect::Policy, Client, ClientBuilder, Proxy, Request, Response,
+};
 use tokio::io::AsyncWriteExt;
 
 use tauri::Theme;
 
 static BADGE_COUNT: AtomicI64 = AtomicI64::new(0);
+static TITLE_BADGE_COUNT: AtomicI64 = AtomicI64::new(0);
+static EXPLICIT_BADGE_ACTIVE: AtomicBool = AtomicBool::new(false);
 const MAX_BADGE_COUNT: i64 = 99_999;
 const MAX_BADGE_LABEL_CHARS: usize = 16;
 
@@ -39,9 +45,223 @@ fn normalize_badge_label(label: Option<&str>) -> Result<Option<String>, String> 
     Ok(Some(label.to_string()))
 }
 
+/// Extracts a leading unread message count from a page title such as
+/// `(3) Inbox`, `[12] Slack`, `（5）消息`, `【8】通知`, or `(99+) Chat`.
+/// Mid-title numbers such as `Report (2026)` are ignored so ordinary titles
+/// never trigger a false unread badge.
+pub fn parse_title_unread_count(title: &str) -> Option<i64> {
+    let trimmed = title
+        .trim_start()
+        .trim_start_matches(['*', '•', '!'])
+        .trim_start();
+    let (closing, rest) = match trimmed.chars().next()? {
+        '(' => (')', &trimmed['('.len_utf8()..]),
+        '[' => (']', &trimmed['['.len_utf8()..]),
+        '（' => ('）', &trimmed['（'.len_utf8()..]),
+        '【' => ('】', &trimmed['【'.len_utf8()..]),
+        _ => return None,
+    };
+    let end = rest.find(closing)?;
+    let raw = rest[..end].trim().trim_end_matches('+').trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut digits = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if ch == ',' {
+            continue;
+        } else {
+            return None;
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    let parsed = digits.parse::<i64>().ok().unwrap_or(MAX_BADGE_COUNT);
+    if parsed <= 0 {
+        return None;
+    }
+    Some(parsed.min(MAX_BADGE_COUNT))
+}
+
+/// Updates the app unread badge when the main window's document title changes,
+/// unless the page has taken explicit control via `navigator.setAppBadge`.
+pub fn sync_title_unread_badge(app: &AppHandle, title: &str) {
+    let parsed = parse_title_unread_count(title).unwrap_or(0);
+    let previous = TITLE_BADGE_COUNT.swap(parsed, Ordering::SeqCst);
+    if EXPLICIT_BADGE_ACTIVE.load(Ordering::SeqCst) {
+        return;
+    }
+    let notif_count = BADGE_COUNT.load(Ordering::SeqCst);
+    let effective = normalize_badge_count(Some(parsed.max(notif_count)));
+    if parsed != previous || (parsed == 0 && notif_count == 0) {
+        let _ = apply_badge(app, effective);
+    }
+}
+
 fn apply_badge(app: &AppHandle, count: Option<i64>) -> Result<(), String> {
     let label = normalize_badge_count(count).map(|n| n.to_string());
     apply_badge_label(app, label.as_deref())
+}
+
+#[cfg(any(target_os = "windows", test))]
+const BADGE_ICON_SIZE: usize = 32;
+
+#[cfg(any(target_os = "windows", test))]
+fn badge_overlay_text(label: &str) -> String {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Ok(count) = trimmed.parse::<i64>() {
+        if count <= 0 {
+            return String::new();
+        }
+        if count > 99 {
+            return "99+".to_string();
+        }
+        return count.to_string();
+    }
+    if trimmed == "•" {
+        return "•".to_string();
+    }
+    trimmed.chars().take(3).collect()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn badge_glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+        '6' => [
+            0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+        '+' => [
+            0b00000, 0b00100, 0b00100, 0b11111, 0b00100, 0b00100, 0b00000,
+        ],
+        _ => [
+            0b00000, 0b00100, 0b01110, 0b01110, 0b00100, 0b00000, 0b00000,
+        ],
+    }
+}
+
+/// Renders a crisp 32x32 premultiplied-BGRA red badge icon with white digits
+/// or an indicator dot for Windows taskbar overlays.
+#[cfg(any(target_os = "windows", test))]
+fn render_badge_bgra(text: &str) -> [u8; BADGE_ICON_SIZE * BADGE_ICON_SIZE * 4] {
+    let mut pixels = [0u8; BADGE_ICON_SIZE * BADGE_ICON_SIZE * 4];
+    let display = badge_overlay_text(text);
+    if display.is_empty() {
+        return pixels;
+    }
+
+    let center = (BADGE_ICON_SIZE as f32 - 1.0) * 0.5;
+    let radius = 14.5_f32;
+    for y in 0..BADGE_ICON_SIZE {
+        for x in 0..BADGE_ICON_SIZE {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let coverage = (radius + 0.5 - dist).clamp(0.0, 1.0);
+            if coverage > 0.0 {
+                let alpha = (coverage * 255.0).round() as u8;
+                // Premultiplied BGRA for vibrant red RGB(228, 38, 38).
+                let red = (228.0 * coverage).round() as u8;
+                let green = (38.0 * coverage).round() as u8;
+                let blue = (38.0 * coverage).round() as u8;
+                let idx = (y * BADGE_ICON_SIZE + x) * 4;
+                pixels[idx] = blue;
+                pixels[idx + 1] = green;
+                pixels[idx + 2] = red;
+                pixels[idx + 3] = alpha;
+            }
+        }
+    }
+
+    if display == "•" {
+        let dot_r = 4.2_f32;
+        for y in 0..BADGE_ICON_SIZE {
+            for x in 0..BADGE_ICON_SIZE {
+                let dx = x as f32 - center;
+                let dy = y as f32 - center;
+                let coverage = (dot_r + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                if coverage > 0.0 {
+                    let idx = (y * BADGE_ICON_SIZE + x) * 4;
+                    let inv = 1.0 - coverage;
+                    pixels[idx] = (pixels[idx] as f32 * inv + 255.0 * coverage).round() as u8;
+                    pixels[idx + 1] =
+                        (pixels[idx + 1] as f32 * inv + 255.0 * coverage).round() as u8;
+                    pixels[idx + 2] =
+                        (pixels[idx + 2] as f32 * inv + 255.0 * coverage).round() as u8;
+                    pixels[idx + 3] = 255;
+                }
+            }
+        }
+        return pixels;
+    }
+
+    let chars: Vec<char> = display.chars().take(3).collect();
+    let scale = if chars.len() <= 2 { 2usize } else { 1usize };
+    let glyph_w = 5 * scale;
+    let glyph_h = 7 * scale;
+    let gap = if chars.len() <= 2 { 2usize } else { 1usize };
+    let total_w = chars.len() * glyph_w + chars.len().saturating_sub(1) * gap;
+    let start_x = BADGE_ICON_SIZE.saturating_sub(total_w) / 2;
+    let start_y = BADGE_ICON_SIZE.saturating_sub(glyph_h) / 2;
+
+    for (index, ch) in chars.iter().enumerate() {
+        let rows = badge_glyph_5x7(*ch);
+        let origin_x = start_x + index * (glyph_w + gap);
+        for (ry, row_bits) in rows.iter().enumerate() {
+            for rx in 0..5usize {
+                if (row_bits >> (4 - rx)) & 1 == 0 {
+                    continue;
+                }
+                for sy in 0..scale {
+                    for sx in 0..scale {
+                        let px = origin_x + rx * scale + sx;
+                        let py = start_y + ry * scale + sy;
+                        if px < BADGE_ICON_SIZE && py < BADGE_ICON_SIZE {
+                            let idx = (py * BADGE_ICON_SIZE + px) * 4;
+                            pixels[idx] = 255;
+                            pixels[idx + 1] = 255;
+                            pixels[idx + 2] = 255;
+                            pixels[idx + 3] = 255;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pixels
 }
 
 #[cfg(target_os = "macos")]
@@ -62,7 +282,138 @@ fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String>
     .map_err(|e| format!("Failed to dispatch dock badge update: {e}"))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn create_windows_badge_hicon(text: &str) -> Option<*mut core::ffi::c_void> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
+
+    let bgra = render_badge_bgra(text);
+    if bgra.iter().all(|&b| b == 0) {
+        return None;
+    }
+
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: BADGE_ICON_SIZE as i32,
+            // Negative height makes a top-down DIB matching `bgra` row order.
+            biHeight: -(BADGE_ICON_SIZE as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            biSizeImage: bgra.len() as u32,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        },
+        bmiColors: unsafe { std::mem::zeroed() },
+    };
+
+    unsafe {
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let color_bmp = CreateDIBSection(
+            std::ptr::null_mut(),
+            &bmi,
+            DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if color_bmp.is_null() || bits.is_null() {
+            if !color_bmp.is_null() {
+                DeleteObject(color_bmp);
+            }
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
+
+        // 32x32 1-bpp AND mask (all 0 because alpha lives in the 32-bpp DIB).
+        let mask_bytes = [0u8; (BADGE_ICON_SIZE * BADGE_ICON_SIZE) / 8];
+        let mask_bmp = CreateBitmap(
+            BADGE_ICON_SIZE as i32,
+            BADGE_ICON_SIZE as i32,
+            1,
+            1,
+            mask_bytes.as_ptr() as *const core::ffi::c_void,
+        );
+        if mask_bmp.is_null() {
+            DeleteObject(color_bmp);
+            return None;
+        }
+
+        let info = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask_bmp,
+            hbmColor: color_bmp,
+        };
+        let hicon = CreateIconIndirect(&info);
+        DeleteObject(mask_bmp);
+        DeleteObject(color_bmp);
+        (!hicon.is_null()).then_some(hicon)
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+    use windows::Win32::UI::WindowsAndMessaging::HICON;
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    let label = label.map(str::to_owned);
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let Some(window) = handle
+            .get_webview_window("pake")
+            .or_else(|| handle.webview_windows().values().next().cloned())
+        else {
+            return;
+        };
+        let Ok(raw_hwnd) = window.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw_hwnd.0);
+        unsafe {
+            let Ok(taskbar) =
+                CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+            else {
+                return;
+            };
+            if taskbar.HrInit().is_err() {
+                return;
+            }
+            match label.as_deref().filter(|s| !s.trim().is_empty()) {
+                Some(text) => {
+                    let Some(raw_icon) = create_windows_badge_hicon(text) else {
+                        return;
+                    };
+                    let description: Vec<u16> =
+                        text.encode_utf16().chain(std::iter::once(0)).collect();
+                    let _ = taskbar.SetOverlayIcon(
+                        hwnd,
+                        HICON(raw_icon),
+                        PCWSTR::from_raw(description.as_ptr()),
+                    );
+                    DestroyIcon(raw_icon);
+                }
+                None => {
+                    let _ = taskbar.SetOverlayIcon(hwnd, HICON::default(), PCWSTR::null());
+                }
+            }
+        }
+    })
+    .map_err(|e| format!("Failed to dispatch Windows taskbar badge update: {e}"))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
     let window = app
         .get_webview_window("pake")
@@ -152,22 +503,310 @@ fn cookie_matches_ip_url(cookie: &tauri::webview::Cookie<'_>, url: &Url, now: u6
             && (path.ends_with('/') || url.path().as_bytes().get(path.len()) == Some(&b'/')))
 }
 
-/// One client for all downloads: the TLS config and connection pool are built
-/// once and keep-alive connections are reused across files instead of paying
-/// for a fresh client per file.
-static DOWNLOAD_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+/// Cached download HTTP clients keyed by normalized proxy URL (`""` when no
+/// explicit proxy is configured), reusing TLS state and keep-alive pools per
+/// proxy without ignoring `pake_config.proxy_url`.
+static DOWNLOAD_CLIENTS: OnceLock<Mutex<HashMap<String, Client>>> = OnceLock::new();
 
-fn download_client() -> Result<&'static Client, String> {
-    DOWNLOAD_CLIENT
-        .get_or_init(|| {
-            ClientBuilder::new()
-                .redirect(Policy::none())
-                .referer(false)
-                .build()
-                .map_err(|e| format!("Failed to build download HTTP client: {e}"))
+fn normalize_proxy_url(proxy_url: Option<&str>) -> Result<Option<String>, String> {
+    let Some(trimmed) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let mut parsed =
+        Url::from_str(trimmed).map_err(|e| format!("Invalid download proxy URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
+        return Err(format!(
+            "Unsupported download proxy scheme '{}'",
+            parsed.scheme()
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err("Download proxy URL requires a host".to_string());
+    }
+    if matches!(parsed.scheme(), "socks5" | "socks5h") && parsed.port().is_none() {
+        let _ = parsed.set_port(Some(1080));
+    }
+    Ok(Some(parsed.into()))
+}
+
+fn build_download_client(proxy_url: Option<&str>) -> Result<Client, String> {
+    let normalized = normalize_proxy_url(proxy_url)?;
+    let mut builder = ClientBuilder::new().redirect(Policy::none()).referer(false);
+    if let Some(proxy) = &normalized {
+        let reqwest_proxy =
+            Proxy::all(proxy).map_err(|e| format!("Invalid download proxy URL: {e}"))?;
+        builder = builder.proxy(reqwest_proxy);
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Failed to build download HTTP client: {e}"))
+}
+
+fn download_client_for_proxy(proxy_url: Option<&str>) -> Result<Client, String> {
+    let normalized = normalize_proxy_url(proxy_url)?;
+    let key = normalized.clone().unwrap_or_default();
+    let cache = DOWNLOAD_CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(existing) = guard.get(&key) {
+            return Ok(existing.clone());
+        }
+    }
+    let client = build_download_client(normalized.as_deref())?;
+    if let Ok(mut guard) = cache.lock() {
+        return Ok(guard.entry(key).or_insert_with(|| client.clone()).clone());
+    }
+    Ok(client)
+}
+
+#[cfg(test)]
+fn download_client() -> Result<Client, String> {
+    download_client_for_proxy(None)
+}
+
+fn header_bytes_to_string(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(utf8) => utf8.to_owned(),
+        Err(_) => bytes.iter().map(|&b| char::from(b)).collect(),
+    }
+}
+
+fn is_bidi_or_control(ch: char) -> bool {
+    ch.is_control()
+        || matches!(
+            ch,
+            '\u{200E}'
+                | '\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+fn sanitize_header_filename(raw: &str) -> Option<String> {
+    let filtered: String = raw.chars().filter(|ch| !is_bidi_or_control(*ch)).collect();
+    let segment = filtered
+        .rsplit(['/', '\\'])
+        .find(|part| {
+            let trimmed = part.trim().trim_matches('.');
+            !trimmed.is_empty()
+        })?
+        .trim_start()
+        .trim_end_matches(['.', ' ']);
+    if segment.is_empty() || segment == "." || segment == ".." {
+        return None;
+    }
+    let mut cleaned: String = segment
+        .chars()
+        .map(|ch| {
+            if matches!(ch, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                ch
+            }
         })
-        .as_ref()
-        .map_err(Clone::clone)
+        .collect();
+    while cleaned.contains("..") {
+        cleaned = cleaned.replace("..", ".");
+    }
+    let cleaned = cleaned.trim_start().trim_end_matches(['.', ' ']);
+    if cleaned.is_empty() || cleaned == "." || cleaned == "_" {
+        return None;
+    }
+    let safe = sanitize_download_filename(cleaned);
+    (safe != "download" || cleaned.eq_ignore_ascii_case("download")).then_some(safe)
+}
+
+fn split_header_params(header: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        if in_quotes && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+        } else if ch == ';' && !in_quotes {
+            parts.push(header[start..idx].trim());
+            start = idx + 1;
+        }
+    }
+    parts.push(header[start..].trim());
+    parts
+}
+
+fn unquote_header_value(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        let inner = &trimmed[1..trimmed.len() - 1];
+        let mut out = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(ch) = chars.next() {
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    if next == '"' || next == '\\' {
+                        out.push(next);
+                    } else {
+                        // Preserve backslashes before ordinary chars so Windows path
+                        // separators like `filename="..\\evil.exe"` are still stripped.
+                        out.push('\\');
+                        out.push(next);
+                    }
+                }
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn percent_decode_bytes(encoded: &str) -> Vec<u8> {
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    out
+}
+
+fn decode_rfc5987_value(raw: &str) -> Option<String> {
+    let unquoted = unquote_header_value(raw);
+    let (charset, rest) = unquoted.split_once('\'')?;
+    let (_lang, encoded) = rest.split_once('\'')?;
+    let decoded_bytes = percent_decode_bytes(encoded);
+    let charset_lower = charset.trim().to_ascii_lowercase();
+    match charset_lower.as_str() {
+        "" | "utf-8" | "utf8" => String::from_utf8(decoded_bytes).ok(),
+        "iso-8859-1" | "latin1" => Some(decoded_bytes.into_iter().map(char::from).collect()),
+        _ => String::from_utf8(decoded_bytes).ok(),
+    }
+}
+
+/// Parses `Content-Disposition` per RFC 6266 / RFC 5987, preferring `filename*`
+/// over `filename` and sanitizing path separators, `..`, control chars, and
+/// trailing dots or spaces.
+pub fn parse_content_disposition_filename(header: &str) -> Option<String> {
+    let mut ext_filename: Option<String> = None;
+    let mut plain_filename: Option<String> = None;
+
+    for part in split_header_params(header).into_iter().skip(1) {
+        let Some((name, value)) = part.split_once('=') else {
+            continue;
+        };
+        let key = name.trim().to_ascii_lowercase();
+        if key == "filename*" {
+            if let Some(decoded) =
+                decode_rfc5987_value(value).and_then(|s| sanitize_header_filename(&s))
+            {
+                ext_filename = Some(decoded);
+            }
+        } else if key == "filename" && plain_filename.is_none() {
+            let unquoted = unquote_header_value(value);
+            if let Some(cleaned) = sanitize_header_filename(&unquoted) {
+                plain_filename = Some(cleaned);
+            }
+        }
+    }
+
+    ext_filename.or(plain_filename)
+}
+
+pub fn extension_for_content_type(content_type: &str) -> Option<&'static str> {
+    let mime = content_type.split(';').next()?.trim().to_ascii_lowercase();
+    match mime.as_str() {
+        "application/pdf" => Some("pdf"),
+        "application/zip" | "application/x-zip-compressed" => Some("zip"),
+        "application/gzip" | "application/x-gzip" => Some("gz"),
+        "application/x-tar" => Some("tar"),
+        "application/x-7z-compressed" => Some("7z"),
+        "application/vnd.rar" | "application/x-rar-compressed" => Some("rar"),
+        "text/csv" | "application/csv" => Some("csv"),
+        "application/json" | "text/json" => Some("json"),
+        "text/plain" => Some("txt"),
+        "text/markdown" => Some("md"),
+        "text/html" => Some("html"),
+        "application/xml" | "text/xml" => Some("xml"),
+        "application/rtf" | "text/rtf" => Some("rtf"),
+        "application/epub+zip" => Some("epub"),
+        "application/msword" => Some("doc"),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => Some("docx"),
+        "application/vnd.ms-excel" => Some("xls"),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => Some("xlsx"),
+        "application/vnd.ms-powerpoint" => Some("ppt"),
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => Some("pptx"),
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        "image/gif" => Some("gif"),
+        "image/svg+xml" => Some("svg"),
+        "image/bmp" => Some("bmp"),
+        "image/avif" => Some("avif"),
+        "image/tiff" => Some("tiff"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        "video/mp4" => Some("mp4"),
+        "video/webm" => Some("webm"),
+        "video/quicktime" => Some("mov"),
+        "video/x-matroska" => Some("mkv"),
+        "audio/mpeg" | "audio/mp3" => Some("mp3"),
+        "audio/wav" | "audio/x-wav" => Some("wav"),
+        "audio/ogg" => Some("ogg"),
+        "audio/flac" => Some("flac"),
+        "audio/aac" => Some("aac"),
+        "audio/mp4" | "audio/x-m4a" => Some("m4a"),
+        "application/wasm" => Some("wasm"),
+        _ => None,
+    }
+}
+
+fn has_file_extension(filename: &str) -> bool {
+    let trimmed = filename.trim_matches('.');
+    match trimmed.rfind('.') {
+        Some(idx) if idx > 0 && idx + 1 < trimmed.len() => trimmed[idx + 1..]
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric()),
+        _ => false,
+    }
+}
+
+pub fn resolve_download_filename(
+    requested: &str,
+    content_disposition: Option<&str>,
+    content_type: Option<&str>,
+) -> String {
+    let base = content_disposition
+        .and_then(parse_content_disposition_filename)
+        .or_else(|| sanitize_header_filename(requested))
+        .unwrap_or_else(|| "download".to_string());
+
+    let with_ext = if has_file_extension(&base) {
+        base
+    } else if let Some(ext) = content_type.and_then(extension_for_content_type) {
+        format!("{base}.{ext}")
+    } else {
+        base
+    };
+
+    sanitize_download_filename(&with_ext)
 }
 
 /// Referer for a download, mirroring the browser default referrer policy
@@ -314,20 +953,19 @@ pub async fn download_file(
         );
     })?;
 
-    let output_path = download_dir.join(sanitize_download_filename(&params.filename));
-
-    let path_str = output_path.to_str().ok_or("Invalid output path")?;
-
     let url = Url::from_str(&params.url).map_err(|e| format!("Invalid URL: {}", e))?;
     let page_url = trusted_page_url(
         params.page_url.as_deref(),
         crate::app::window::page_url(&window).as_ref(),
     );
+    let configured_proxy = app
+        .try_state::<crate::app::window::MultiWindowState>()
+        .map(|state| state.pake_config.proxy_url.clone());
 
-    let response = match download_client() {
+    let response = match download_client_for_proxy(configured_proxy.as_deref()) {
         Ok(client) => {
             download_response(
-                client,
+                &client,
                 url,
                 params.user_agent.as_deref(),
                 page_url.as_deref(),
@@ -349,6 +987,22 @@ pub async fn download_file(
                 );
                 return Err(format!("Download failed with HTTP status {}", res.status()));
             }
+
+            let content_disposition = res
+                .headers()
+                .get(CONTENT_DISPOSITION)
+                .map(|value| header_bytes_to_string(value.as_bytes()));
+            let content_type = res
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok());
+            let resolved_filename = resolve_download_filename(
+                &params.filename,
+                content_disposition.as_deref(),
+                content_type,
+            );
+            let output_path = download_dir.join(resolved_filename);
+            let path_str = output_path.to_str().ok_or("Invalid output path")?;
 
             let (mut file, file_path) = create_unique_file(path_str).await.map_err(|e| {
                 show_toast(
@@ -435,8 +1089,14 @@ pub fn close_notification(app: AppHandle, window: WebviewWindow, id: String) -> 
 #[command]
 pub fn set_dock_badge(app: AppHandle, count: Option<i64>) -> Result<(), String> {
     let normalized = normalize_badge_count(count);
+    EXPLICIT_BADGE_ACTIVE.store(normalized.is_some(), Ordering::SeqCst);
     BADGE_COUNT.store(normalized.unwrap_or(0), Ordering::SeqCst);
-    apply_badge(&app, normalized)
+    if normalized.is_some() {
+        apply_badge(&app, normalized)
+    } else {
+        let fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
+        apply_badge(&app, fallback)
+    }
 }
 
 #[command]
@@ -444,20 +1104,32 @@ pub fn increment_dock_badge(app: AppHandle) -> Result<(), String> {
     let current = BADGE_COUNT.load(Ordering::SeqCst);
     let next = current.saturating_add(1).clamp(1, MAX_BADGE_COUNT);
     BADGE_COUNT.store(next, Ordering::SeqCst);
-    apply_badge(&app, Some(next))
+    if EXPLICIT_BADGE_ACTIVE.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let effective = next.max(TITLE_BADGE_COUNT.load(Ordering::SeqCst));
+    apply_badge(&app, Some(effective))
 }
 
 #[command]
 pub fn clear_dock_badge(app: AppHandle) -> Result<(), String> {
     BADGE_COUNT.store(0, Ordering::SeqCst);
-    apply_badge(&app, None)
+    EXPLICIT_BADGE_ACTIVE.store(false, Ordering::SeqCst);
+    let title_fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
+    apply_badge(&app, title_fallback)
 }
 
 #[command]
 pub fn set_dock_badge_label(app: AppHandle, label: Option<String>) -> Result<(), String> {
     BADGE_COUNT.store(0, Ordering::SeqCst);
     let label = normalize_badge_label(label.as_deref())?;
-    apply_badge_label(&app, label.as_deref())
+    EXPLICIT_BADGE_ACTIVE.store(label.is_some(), Ordering::SeqCst);
+    if label.is_some() {
+        apply_badge_label(&app, label.as_deref())
+    } else {
+        let title_fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
+        apply_badge(&app, title_fallback)
+    }
 }
 
 #[command]
@@ -846,7 +1518,7 @@ mod tests {
         let mut cookie_targets = Vec::new();
         let response = runtime
             .block_on(download_response(
-                download_client().unwrap(),
+                &download_client().unwrap(),
                 origin.join("start").unwrap(),
                 Some("Pake-fixture"),
                 Some(
@@ -895,7 +1567,7 @@ mod tests {
                 serve_downloads(|_| vec![(status, Some("/final".into())), (200, None)]);
             let response = runtime
                 .block_on(download_response(
-                    download_client().unwrap(),
+                    &download_client().unwrap(),
                     origin,
                     None,
                     None,
@@ -914,7 +1586,7 @@ mod tests {
                 responses
             });
             let result = runtime.block_on(download_response(
-                download_client().unwrap(),
+                &download_client().unwrap(),
                 origin,
                 None,
                 None,
@@ -929,7 +1601,7 @@ mod tests {
         for target in ["file:///tmp/fixture", "data:text/plain,fixture"] {
             let (origin, server) = serve_downloads(|_| vec![(302, Some(target.into()))]);
             let result = runtime.block_on(download_response(
-                download_client().unwrap(),
+                &download_client().unwrap(),
                 origin,
                 None,
                 None,
@@ -949,7 +1621,7 @@ mod tests {
         let (origin, server) = serve_downloads(|_| vec![(200, None), (200, None)]);
         runtime
             .block_on(download_response(
-                download_client().unwrap(),
+                &download_client().unwrap(),
                 origin.clone(),
                 None,
                 None,
@@ -958,7 +1630,7 @@ mod tests {
             .unwrap();
         runtime
             .block_on(download_response(
-                download_client().unwrap(),
+                &download_client().unwrap(),
                 origin,
                 None,
                 None,
@@ -968,5 +1640,196 @@ mod tests {
         let requests = server.join().unwrap();
         assert!(requests[0].contains("cookie: session=fixture\r\n"));
         assert!(!requests[1].contains("cookie:"));
+    }
+
+    #[test]
+    fn content_disposition_parses_rfc5987_utf8_and_quoted_filenames() {
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename=\"fallback.pdf\"; filename*=UTF-8''2026%E5%B9%B4%E5%BA%A6%E6%8A%A5%E5%91%8A.pdf"
+            )
+            .as_deref(),
+            Some("2026年度报告.pdf")
+        );
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename*=utf-8'zh-CN'%E8%B4%A6%E5%8D%95%20Q4.csv"
+            )
+            .as_deref(),
+            Some("账单 Q4.csv")
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"Quarterly;Report.xlsx\"")
+                .as_deref(),
+            Some("Quarterly;Report.xlsx")
+        );
+        assert_eq!(
+            parse_content_disposition_filename("inline; filename=archive.tar.gz").as_deref(),
+            Some("archive.tar.gz")
+        );
+    }
+
+    #[test]
+    fn content_disposition_sanitizes_traversal_separators_controls_and_trailing_dots() {
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"../../etc/passwd\"")
+                .as_deref(),
+            Some("passwd")
+        );
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename=\"..\\..\\Windows\\System32\\payload.dll\""
+            )
+            .as_deref(),
+            Some("payload.dll")
+        );
+        assert_eq!(
+            parse_content_disposition_filename(
+                "attachment; filename*=UTF-8''..%2F..%2Fsecret%2Fnotes.txt.%20"
+            )
+            .as_deref(),
+            Some("notes.txt")
+        );
+        assert_eq!(
+            parse_content_disposition_filename("attachment; filename=\"bad\0\r\nname..pdf... \"")
+                .as_deref(),
+            Some("badname.pdf")
+        );
+        for invalid in [
+            "attachment; filename=\"../..\"",
+            "attachment; filename=\"...\"",
+            "attachment; filename=\"   \"",
+        ] {
+            assert!(
+                parse_content_disposition_filename(invalid).is_none(),
+                "expected None for {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    fn resolve_download_filename_falls_back_to_content_type_extension() {
+        assert_eq!(
+            resolve_download_filename("export", None, Some("application/pdf; charset=binary")),
+            "export.pdf"
+        );
+        assert_eq!(
+            resolve_download_filename("download-2026", None, Some("text/csv; charset=utf-8")),
+            "download-2026.csv"
+        );
+        assert_eq!(
+            resolve_download_filename("backup", None, Some("application/zip")),
+            "backup.zip"
+        );
+        assert_eq!(
+            resolve_download_filename("data", None, Some("application/json")),
+            "data.json"
+        );
+        assert_eq!(
+            resolve_download_filename("photo", None, Some("image/jpeg")),
+            "photo.jpg"
+        );
+        assert_eq!(
+            resolve_download_filename("clip", None, Some("video/mp4")),
+            "clip.mp4"
+        );
+        assert_eq!(
+            resolve_download_filename("track", None, Some("audio/mpeg")),
+            "track.mp3"
+        );
+        // Existing extension is preserved when no Content-Disposition overrides it.
+        assert_eq!(
+            resolve_download_filename("Annual Report.pdf", None, Some("application/octet-stream")),
+            "Annual Report.pdf"
+        );
+        // Extensionless Content-Disposition filename still receives the MIME extension.
+        assert_eq!(
+            resolve_download_filename(
+                "download-2026",
+                Some("attachment; filename=\"invoice-2026\""),
+                Some("application/pdf"),
+            ),
+            "invoice-2026.pdf"
+        );
+    }
+
+    #[test]
+    fn proxy_download_client_supports_http_https_and_socks5_and_rejects_invalid_schemes() {
+        assert_eq!(normalize_proxy_url(None).unwrap(), None);
+        assert_eq!(normalize_proxy_url(Some("   ")).unwrap(), None);
+        assert_eq!(
+            normalize_proxy_url(Some("socks5://127.0.0.1")).unwrap(),
+            Some("socks5://127.0.0.1:1080".to_string())
+        );
+        for proxy in [
+            "http://127.0.0.1:7890",
+            "https://proxy.example.com:8443",
+            "socks5://127.0.0.1:1080",
+            "socks5h://127.0.0.1:1080",
+        ] {
+            assert!(
+                download_client_for_proxy(Some(proxy)).is_ok(),
+                "failed to build client for {proxy}"
+            );
+        }
+        assert!(download_client_for_proxy(Some("ftp://127.0.0.1:21")).is_err());
+        assert!(download_client_for_proxy(Some("not a url")).is_err());
+    }
+
+    #[test]
+    fn parse_title_unread_count_extracts_leading_counts_without_false_positives() {
+        assert_eq!(parse_title_unread_count("(3) Inbox"), Some(3));
+        assert_eq!(parse_title_unread_count("[12] Slack"), Some(12));
+        assert_eq!(parse_title_unread_count("（5）消息"), Some(5));
+        assert_eq!(parse_title_unread_count("【8】通知"), Some(8));
+        assert_eq!(parse_title_unread_count("(99+) Discord"), Some(99));
+        assert_eq!(parse_title_unread_count("(1,234) Mail"), Some(1234));
+        assert_eq!(parse_title_unread_count("* (4) general - Slack"), Some(4));
+        assert_eq!(parse_title_unread_count("• [7] Workspace"), Some(7));
+        assert_eq!(
+            parse_title_unread_count("(250000) Flood"),
+            Some(MAX_BADGE_COUNT)
+        );
+        for non_unread in [
+            "",
+            "Inbox",
+            "(0) Inbox",
+            "Report (2026)",
+            "Draft (2) - Docs",
+            "(beta) App",
+            "(-3) Negative",
+        ] {
+            assert_eq!(
+                parse_title_unread_count(non_unread),
+                None,
+                "unexpected count for {non_unread:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn windows_badge_renderer_formats_labels_and_paints_opaque_glyph_pixels() {
+        assert_eq!(badge_overlay_text("7"), "7");
+        assert_eq!(badge_overlay_text("99"), "99");
+        assert_eq!(badge_overlay_text("128"), "99+");
+        assert_eq!(badge_overlay_text("•"), "•");
+        assert_eq!(badge_overlay_text("0"), "");
+
+        let empty = render_badge_bgra("");
+        assert!(empty.iter().all(|&b| b == 0));
+
+        for sample in ["3", "99+", "•"] {
+            let pixels = render_badge_bgra(sample);
+            let white_pixels = pixels
+                .chunks_exact(4)
+                .filter(|px| px == &[255, 255, 255, 255])
+                .count();
+            let red_pixels = pixels
+                .chunks_exact(4)
+                .filter(|px| px[2] > 200 && px[0] < 60 && px[3] > 200)
+                .count();
+            assert!(white_pixels > 4, "missing white glyph pixels for {sample}");
+            assert!(red_pixels > 200, "missing red badge pixels for {sample}");
+        }
     }
 }

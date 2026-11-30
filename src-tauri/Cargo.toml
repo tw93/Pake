@@ -39,8 +39,7 @@ tauri = { version = "2.12.7", features = [
   "image-png",
 ] }
 tauri-plugin-window-state = "2.5.0"
-tauri-plugin-oauth = "2.1.0"
-tauri-plugin-http = "2.9.0"
+tauri-plugin-http = { version = "2.9.0", features = ["socks"] }
 tauri-plugin-global-shortcut = { version = "2.4.1" }
 tauri-plugin-shell = { version = "2.6.0" }
 tauri-plugin-opener = { version = "2.7.3" }
@@ -105,9 +104,17 @@ zbus = "5.19"
 webkit2gtk-sys = { version = "=2.0.2", features = ["v2_40"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
 windows-sys = { version = "0.61.2", features = [
   "Win32_Foundation",
   "Win32_Globalization",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Com",
   "Win32_System_Registry",
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",

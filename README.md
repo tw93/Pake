@@ -10,7 +10,7 @@
   <a href="https://github.com/tw93/Pake/issues?q=is%3Aissue+is%3Aclosed" target="_blank"><img alt="GitHub closed issues" src="https://img.shields.io/github/issues-closed/tw93/Pake.svg?style=flat-square"></a>
 </div>
 
-> This repo is the free open-source Pake CLI, and `pnpm install -g pake-cli` installs only the CLI. The [Pake desktop app](https://pake.run/) has more features, is easier to use, and is a separate download (now 20% off for Black Friday).
+> This repo is the free open-source Pake CLI, and `pnpm install -g pake-cli` installs only the CLI. The [Pake desktop app](https://pake.run/) has more features, is easier to use, and is a separate download.
 
 ## Features
 

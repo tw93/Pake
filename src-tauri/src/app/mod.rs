@@ -14,7 +14,7 @@ pub mod extensions;
 pub mod header_bar;
 pub mod invoke;
 pub mod local_site;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 pub mod media_permission;
 #[cfg(target_os = "macos")]
 pub mod menu;

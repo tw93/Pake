@@ -21,18 +21,30 @@ function element(background, parentElement = null) {
   return { background, parentElement };
 }
 
-function loadTitleBar({ columns, width = 1000, metas = [], matching = [] }) {
+function loadTitleBar({
+  columns,
+  width = 1000,
+  metas = [],
+  matching = [],
+  hidden = false,
+}) {
   const calls = [];
   let current = columns;
   let timer = null;
+  let intervalTick = null;
   let observed = null;
+  const docListeners = {};
+  const winListeners = {};
   const context = {
     console,
     setTimeout: (callback) => {
       timer = callback;
       return 1;
     },
-    setInterval: () => 0,
+    setInterval: (callback) => {
+      intervalTick = callback;
+      return 1;
+    },
     MutationObserver: class {
       constructor(callback) {
         observed = callback;
@@ -41,9 +53,13 @@ function loadTitleBar({ columns, width = 1000, metas = [], matching = [] }) {
     },
     document: {
       readyState: "complete",
+      hidden,
       documentElement: {},
       body: {},
-      addEventListener() {},
+      addEventListener(type, handler) {
+        docListeners[type] = docListeners[type] || [];
+        docListeners[type].push(handler);
+      },
       createElement() {
         let fill = [0, 0, 0, 0];
         return {
@@ -71,7 +87,10 @@ function loadTitleBar({ columns, width = 1000, metas = [], matching = [] }) {
     },
     window: {
       innerWidth: width,
-      addEventListener() {},
+      addEventListener(type, handler) {
+        winListeners[type] = winListeners[type] || [];
+        winListeners[type].push(handler);
+      },
       matchMedia: (query) => ({ matches: matching.includes(query) }),
       getComputedStyle: (node) => ({ backgroundColor: node.background }),
       __PAKE_NATIVE__: {
@@ -86,15 +105,34 @@ function loadTitleBar({ columns, width = 1000, metas = [], matching = [] }) {
   };
   context.window.document = context.document;
   runInNewContext(source, context);
+  const flushTimer = () => {
+    const run = timer;
+    timer = null;
+    run?.();
+  };
   return {
     calls,
     // A page mutation followed by the debounce timer firing.
     repaint(next) {
       current = next;
       observed();
-      const run = timer;
-      timer = null;
-      run?.();
+      flushTimer();
+    },
+    tickInterval(next) {
+      if (next) current = next;
+      intervalTick?.();
+      flushTimer();
+    },
+    setHidden(nextHidden, next) {
+      if (next) current = next;
+      context.document.hidden = nextHidden;
+      for (const fn of docListeners.visibilitychange || []) fn();
+      flushTimer();
+    },
+    fireWindowEvent(type, next) {
+      if (next) current = next;
+      for (const fn of winListeners[type] || []) fn();
+      flushTimer();
     },
   };
 }
@@ -166,5 +204,31 @@ describe("macOS transparent title bar color", () => {
     const clear = element("0,0,0,0");
     const { calls } = loadTitleBar({ columns: [clear, clear, null] });
     expect(calls).toEqual([]);
+  });
+
+  it("still samples initially when document.hidden is true, then skips background polling until visible", () => {
+    const white = element("255,255,255,255");
+    const dark = element("24,24,28,255");
+    const navy = element("12,24,48,255");
+    const { calls, tickInterval, setHidden, fireWindowEvent } = loadTitleBar({
+      columns: [white, white, white],
+      hidden: true,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).toEqual({ red: 255, green: 255, blue: 255 });
+
+    // Background interval ticks must not resample while hidden.
+    tickInterval([dark, dark, dark]);
+    expect(calls).toHaveLength(1);
+
+    // Becoming visible resamples immediately.
+    setHidden(false);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].args).toEqual({ red: 24, green: 24, blue: 28 });
+
+    // SPA route events also schedule a sample when visible.
+    fireWindowEvent("popstate", [navy, navy, navy]);
+    expect(calls).toHaveLength(3);
+    expect(calls[2].args).toEqual({ red: 12, green: 24, blue: 48 });
   });
 });

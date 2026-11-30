@@ -1535,3 +1535,81 @@ describe("links in a web mail app", () => {
     ).toEqual([]);
   });
 });
+
+describe("extensionless download filenames and native context menu", () => {
+  it("keeps extensionless link stems instead of naming them image-*.png", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    expect(
+      context.getFilenameFromUrl("https://example.com/export?download=1"),
+    ).toBe("export");
+    expect(
+      context.getFilenameFromUrl("https://example.com/download/98765"),
+    ).toBe("98765");
+    const rootFallback = context.getFilenameFromUrl(
+      "https://example.com/?download=1",
+    );
+    expect(rootFallback).toMatch(/^download-/);
+    expect(rootFallback).not.toMatch(/\.png$/);
+  });
+
+  it("uses image-* extensions only when explicitly requested for images", () => {
+    const context = loadEventHelpers();
+    expect(
+      context.getFilenameFromUrl(
+        "https://cdn.example.com/media/123?format=webp",
+        {
+          isImage: true,
+        },
+      ),
+    ).toMatch(/^image-.*\.webp$/);
+    expect(
+      context.getFilenameFromUrl("https://cdn.example.com/media/123", {
+        isImage: true,
+      }),
+    ).toMatch(/^image-.*\.png$/);
+    expect(context.getFilenameFromUrl("data:text/csv;base64,YSwx")).toMatch(
+      /^download-.*\.csv$/,
+    );
+  });
+
+  it("leaves the native browser contextmenu untouched on links and media", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    runDomReady(context);
+    expect(context.eventListeners.contextmenu ?? []).toHaveLength(0);
+    expect(context.document.getElementById("pake-context-menu")).toBeNull();
+  });
+
+  it("skips top-window UI and zoom setup inside subframes while keeping postMessage link forwarding", () => {
+    const posted = [];
+    const context = loadEventHelpers({
+      withTauri: true,
+      initialZoom: "120%",
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_5)",
+      topWindow: {
+        postMessage: (msg, target) => posted.push([msg, target]),
+      },
+    });
+    context.window.pakeConfig = {
+      url: "https://example.com/app",
+      hide_title_bar: true,
+    };
+    runDomReady(context);
+
+    expect(context.document.getElementById("pake-top-dom")).toBeNull();
+    expect(
+      context.invokeCalls.filter(([command]) => command === "set_zoom"),
+    ).toEqual([]);
+
+    const anchor = makeAnchor("https://outside.example/docs", "_blank");
+    getClickGuard(context)(makeClickEvent(anchor));
+    expect(posted).toEqual([
+      [
+        {
+          type: "pake:frame-external-link",
+          url: "https://outside.example/docs",
+        },
+        "*",
+      ],
+    ]);
+  });
+});

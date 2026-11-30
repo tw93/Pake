@@ -58,34 +58,23 @@ fn gunzip(bytes: &[u8]) -> Option<String> {
     Some(text)
 }
 
-#[cfg(target_os = "windows")]
-fn filter_set(groups: &[&str], rule_types: RuleTypes, debug: bool) -> FilterSet {
-    let mut set = FilterSet::new(debug);
+fn gunzipped_lists(groups: &[&str]) -> Vec<String> {
+    let mut texts = Vec::new();
     for bytes in list_bytes(groups) {
         match gunzip(bytes) {
-            Some(text) => {
-                set.add_filter_list(
-                    text,
-                    ParseOptions {
-                        rule_types,
-                        ..ParseOptions::default()
-                    },
-                );
-            }
+            Some(text) => texts.push(text),
             None => eprintln!("[Pake] A built-in filter list could not be read"),
         }
     }
-    set
+    texts
 }
 
 /// Names how the lists become WebKit rules. WebKit keeps a compiled list by
 /// its identifier, so a change to the conversion has to change this, or apps
 /// go on using the list the old conversion made.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
-const CONVERSION: &str = "exceptions-3";
+const CONVERSION: &str = "exceptions-4";
 
 /// FNV-1a, enough to tell one selection of embedded lists from another.
-#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn fingerprint(groups: &[&str]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     let mut feed = |bytes: &[u8]| {
@@ -127,20 +116,17 @@ fn webkit_identifier(groups: &[&str], unit: &str) -> String {
     format!("{IDENTIFIER_PREFIX}{unit}-{:016x}", fingerprint(groups))
 }
 
-/// The rules of one WebKit unit, ready to serialize. Windows builds its
-/// generic hiding from the same rules, so the three platforms agree.
-fn webkit_rules(groups: &[&str], rule_types: RuleTypes) -> Vec<adblock::content_blocking::CbRule> {
+fn webkit_rules_from_texts(
+    texts: &[String],
+    rule_types: RuleTypes,
+) -> Vec<adblock::content_blocking::CbRule> {
     let mut set = FilterSet::new(true);
     let mut unhide = Unhide::default();
     let mut allowed = Allowed::default();
-    for bytes in list_bytes(groups) {
-        let Some(text) = gunzip(bytes) else {
-            eprintln!("[Pake] A built-in filter list could not be read");
-            continue;
-        };
-        allowed.take_from(&text);
+    for text in texts {
+        allowed.take_from(text);
         set.add_filter_list(
-            unhide.take_from(&text),
+            unhide.take_from(text),
             ParseOptions {
                 rule_types,
                 ..ParseOptions::default()
@@ -156,6 +142,13 @@ fn webkit_rules(groups: &[&str], rule_types: RuleTypes) -> Vec<adblock::content_
     } else {
         allowed.after_requests(rules)
     }
+}
+
+/// The rules of one WebKit unit, ready to serialize. Windows builds its
+/// generic hiding from the same rules, so the three platforms agree.
+#[cfg(test)]
+fn webkit_rules(groups: &[&str], rule_types: RuleTypes) -> Vec<adblock::content_blocking::CbRule> {
+    webkit_rules_from_texts(&gunzipped_lists(groups), rule_types)
 }
 
 /// The lists' page exceptions: `@@||site^$generichide` keeps the rules for
@@ -404,7 +397,7 @@ const ATTACH_STYLE: &str = "const a=()=>{const r=document.head||document.documen
 /// lists keep generic or all hiding off. One rule per selector, so a selector
 /// the browser rejects only drops its own rule.
 #[cfg(any(target_os = "windows", test))]
-fn generic_script(groups: &[&str]) -> String {
+fn generic_script_from_texts(texts: &[String]) -> String {
     use adblock::content_blocking::CbType;
     let bare = |hosts: &[String]| -> Vec<String> {
         hosts
@@ -415,7 +408,7 @@ fn generic_script(groups: &[&str]) -> String {
     let mut off: Vec<String> = Vec::new();
     let mut plain = String::new();
     let mut excepted: Vec<(String, Vec<String>)> = Vec::new();
-    for rule in webkit_rules(groups, RuleTypes::CosmeticOnly) {
+    for rule in webkit_rules_from_texts(texts, RuleTypes::CosmeticOnly) {
         let hosts = rule.trigger.if_domain.as_deref();
         match (rule.action.typ, rule.action.selector, hosts) {
             (CbType::IgnorePreviousRules, _, Some(hosts)) => off.extend(bare(hosts)),
@@ -441,7 +434,7 @@ fn generic_script(groups: &[&str]) -> String {
         serde_json::to_string(value).unwrap_or_else(|_| "[]".into())
     }
     format!(
-        "(()=>{{const h=location.hostname,on=d=>h===d||h.endsWith('.'+d);if({off}.some(on))return;\
+        "(()=>{{if(location.protocol==='about:')return;const h=location.hostname,on=d=>h===d||h.endsWith('.'+d);if({off}.some(on))return;\
          let c={plain};for(const [s,d] of {excepted})if(!d.some(on))c+=s+'{{display:none!important}}\\n';\
          const s=document.createElement('style');s.setAttribute('data-pake-blocking','');s.textContent=c;\
          {attach}}})();",
@@ -452,14 +445,93 @@ fn generic_script(groups: &[&str]) -> String {
     )
 }
 
+#[cfg(test)]
+fn generic_script(groups: &[&str]) -> String {
+    generic_script_from_texts(&gunzipped_lists(groups))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn write_cache_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    std::fs::write(&partial, bytes)?;
+    std::fs::rename(&partial, path)
+}
+
+/// Builds or reloads the Windows `adblock::Engine` and generic cosmetic script
+/// from a single gunzip pass, caching the serialized FlatBuffer engine and
+/// script on disk keyed by `fingerprint(groups)` so subsequent launches skip
+/// both gunzipping and filter compilation.
+#[cfg(any(target_os = "windows", test))]
+fn load_or_build_windows_blocker(
+    groups: &[&str],
+    cache_dir: Option<&std::path::Path>,
+) -> (adblock::Engine, String) {
+    let hash = fingerprint(groups);
+    let engine_name = format!("win-engine-{hash:016x}.dat");
+    let script_name = format!("win-generic-{hash:016x}.js");
+
+    if let Some(dir) = cache_dir {
+        let filters_dir = dir.join("ContentFilters");
+        if let (Ok(engine_bytes), Ok(script)) = (
+            std::fs::read(filters_dir.join(&engine_name)),
+            std::fs::read_to_string(filters_dir.join(&script_name)),
+        ) {
+            let mut engine = adblock::Engine::default();
+            if engine.deserialize(&engine_bytes).is_ok() {
+                return (engine, script);
+            }
+        }
+    }
+
+    // Single gunzip pass: derive the cosmetic script while borrowing `texts`,
+    // then move `texts` into `FilterSet` without cloning or re-decompressing.
+    let texts = gunzipped_lists(groups);
+    let script = generic_script_from_texts(&texts);
+    let mut set = FilterSet::new(false);
+    for text in texts {
+        set.add_filter_list(
+            text,
+            ParseOptions {
+                rule_types: RuleTypes::All,
+                ..ParseOptions::default()
+            },
+        );
+    }
+    let engine = adblock::Engine::new_with_filter_set(set);
+
+    if let Some(dir) = cache_dir {
+        let filters_dir = dir.join("ContentFilters");
+        let _ = write_cache_atomic(&filters_dir.join(&engine_name), &engine.serialize());
+        let _ = write_cache_atomic(&filters_dir.join(&script_name), script.as_bytes());
+        if let Ok(entries) = std::fs::read_dir(&filters_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if (name.starts_with("win-engine-") || name.starts_with("win-generic-"))
+                    && name != engine_name
+                    && name != script_name
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+
+    (engine, script)
+}
+
 /// The JSON of one WebKit unit, or `None` when it has no rules or is too large.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn webkit_json(groups: &[&str], unit: &str) -> Option<String> {
+fn webkit_json_from_texts(texts: &[String], unit: &str) -> Option<String> {
     let rule_types = WEBKIT_UNITS
         .iter()
         .find(|(name, _)| *name == unit)
         .map(|(_, types)| *types)?;
-    let rules = webkit_rules(groups, rule_types);
+    let rules = webkit_rules_from_texts(texts, rule_types);
     if rules.is_empty() || rules.len() > WEBKIT_MAX_RULES {
         eprintln!(
             "[Pake] Content blocking skipped the {unit} list: {} rules",
@@ -476,7 +548,7 @@ fn webkit_json(groups: &[&str], unit: &str) -> Option<String> {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod loader {
     use super::platform::{add, compile, lookup, remove_stale, to_main, List, Target};
-    use super::{webkit_identifier, webkit_json, WEBKIT_UNITS};
+    use super::{gunzipped_lists, webkit_identifier, webkit_json_from_texts, WEBKIT_UNITS};
     use std::cell::RefCell;
     use std::time::Duration;
 
@@ -584,9 +656,10 @@ mod loader {
         }
         // Converting the lists takes a few hundred milliseconds; keep it off the main thread.
         std::thread::spawn(move || {
+            let texts = gunzipped_lists(&groups);
             let jsons: Vec<(usize, Option<String>)> = missing
                 .into_iter()
-                .map(|index| (index, webkit_json(&groups, WEBKIT_UNITS[index].0)))
+                .map(|index| (index, webkit_json_from_texts(&texts, WEBKIT_UNITS[index].0)))
                 .collect();
             to_main(Box::new(move || {
                 let compiling: Vec<(usize, String)> = jsons
@@ -955,11 +1028,11 @@ pub use platform::set_store_dir;
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use super::{filter_set, generic_script, selected_groups};
-    use adblock::lists::RuleTypes;
+    use super::{load_or_build_windows_blocker, selected_groups};
     use adblock::request::Request;
     use adblock::Engine;
     use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::sync::{Mutex, OnceLock};
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
     use webview2_com::{
@@ -975,18 +1048,26 @@ mod windows {
         generic_script: String,
     }
 
+    static STORE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
     // The engine is built once per selection; a process has one selection.
     static BLOCKERS: OnceLock<Mutex<HashMap<Vec<&'static str>, &'static Blocker>>> =
         OnceLock::new();
+
+    /// Where serialized `adblock::Engine` snapshots are cached: the app's data folder.
+    pub fn set_store_dir(dir: PathBuf) {
+        let _ = STORE_DIR.set(dir);
+    }
 
     fn blocker(groups: Vec<&'static str>) -> &'static Blocker {
         let map = BLOCKERS.get_or_init(|| Mutex::new(HashMap::new()));
         let mut map = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         map.entry(groups.clone()).or_insert_with(|| {
-            let engine = Engine::new_with_filter_set(filter_set(&groups, RuleTypes::All, false));
+            let (engine, generic_script) =
+                load_or_build_windows_blocker(&groups, STORE_DIR.get().map(PathBuf::as_path));
             Box::leak(Box::new(Blocker {
                 engine,
-                generic_script: generic_script(&groups),
+                generic_script,
             }))
         })
     }
@@ -1132,7 +1213,7 @@ mod windows {
 }
 
 #[cfg(target_os = "windows")]
-pub use windows::install;
+pub use windows::{install, set_store_dir};
 
 #[cfg(test)]
 mod tests {
@@ -1330,5 +1411,34 @@ mod tests {
         let rules = webkit_rules(&["ads"], RuleTypes::NetworkOnly);
         let json = serde_json::to_string(&rules).expect("rules serialize");
         assert!(json.starts_with('[') && json.contains("\"url-filter\""));
+    }
+
+    #[test]
+    fn windows_engine_and_script_cache_round_trip_from_single_gunzip() {
+        let dir =
+            std::env::temp_dir().join(format!("pake-win-blocker-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (_cold_engine, cold_script) = load_or_build_windows_blocker(&["trackers"], Some(&dir));
+        assert!(cold_script.contains("location.protocol==='about:'"));
+        let filters_dir = dir.join("ContentFilters");
+        let cached_files: Vec<_> = std::fs::read_dir(&filters_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(cached_files.len(), 2);
+
+        let (warm_engine, warm_script) = load_or_build_windows_blocker(&["trackers"], Some(&dir));
+        assert_eq!(warm_script, cold_script);
+        let probe = adblock::request::Request::new(
+            "https://www.google-analytics.com/analytics.js",
+            "https://example.com/",
+            "script",
+            "GET",
+        )
+        .unwrap();
+        assert!(warm_engine.check_network_request(&probe).should_block());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

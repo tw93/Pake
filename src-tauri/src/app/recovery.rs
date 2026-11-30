@@ -50,7 +50,11 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let chinese = crate::util::UiLanguage::system() != crate::util::UiLanguage::English;
+        let chinese = matches!(
+            crate::util::UiLanguage::system(),
+            crate::util::UiLanguage::SimplifiedChinese
+                | crate::util::UiLanguage::TraditionalChinese
+        );
         // The failed address stays the page's own, so Try Again and Ctrl+R load it again.
         webview.load_alternate_html(&error_page(&host, chinese), uri, None);
         true
@@ -66,7 +70,11 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let chinese = crate::util::UiLanguage::system() != crate::util::UiLanguage::English;
+        let chinese = matches!(
+            crate::util::UiLanguage::system(),
+            crate::util::UiLanguage::SimplifiedChinese
+                | crate::util::UiLanguage::TraditionalChinese
+        );
         webview.load_alternate_html(&error_page(&host, chinese), &uri, None);
     });
 }

@@ -316,8 +316,7 @@ fn start_settings(
     }
     let app = app.clone();
     std::thread::spawn(move || {
-        while settings::polling() {
-            std::thread::sleep(settings::INTERVAL);
+        while settings::wait_next_poll() {
             let poller = app.clone();
             if app
                 .run_on_main_thread(move || poll_settings(&poller))
@@ -350,13 +349,23 @@ fn evaluate(core: &ICoreWebView2, script: &str, done: impl FnOnce(String) + 'sta
 }
 
 fn poll_settings(app: &AppHandle) {
-    let cores: Vec<(usize, ICoreWebView2)> = STORE_PAGES.with_borrow(|pages| {
-        pages
-            .iter()
-            .enumerate()
-            .filter_map(|(index, page)| Some((index, page.as_ref()?.core.clone())))
-            .collect()
+    let window_open = app
+        .get_webview_window("extension-settings")
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    let (cores, applying): (Vec<(usize, ICoreWebView2)>, bool) = STORE_PAGES.with_borrow(|pages| {
+        let mut list = Vec::new();
+        let mut any_applying = false;
+        for (index, slot) in pages.iter().enumerate() {
+            if let Some(page) = slot.as_ref() {
+                if page.page.mode != Mode::Watch {
+                    any_applying = true;
+                }
+                list.push((index, page.core.clone()));
+            }
+        }
+        (list, any_applying)
     });
+    settings::set_active(window_open || applying || PENDING_PAGES.get() > 0);
     for (index, core) in cores {
         let app = app.clone();
         evaluate(&core, settings::PROBE_SCRIPT, move |answer| {
@@ -372,6 +381,9 @@ fn settings_answered(app: &AppHandle, index: usize, answer: &str) {
     }) else {
         return;
     };
+    if action != Action::Nothing {
+        settings::note_activity();
+    }
     match action {
         Action::ReadSnapshot => evaluate(&core, settings::SNAPSHOT_SCRIPT, move |snapshot| {
             STORE_PAGES.with_borrow_mut(|pages| {
@@ -521,6 +533,7 @@ fn remove_others(profile: &ICoreWebView2Profile7) {
 /// Shows the settings page of the extension in folder `id` in a window of its
 /// own: the popup a browser would hang from its toolbar, or its options page.
 pub fn open_page(app: &AppHandle, id: &str) {
+    settings::wake_poller();
     if !READY.load(Ordering::SeqCst) {
         if let Ok(mut asked) = ASKED.lock() {
             *asked = Some(id.to_owned());

@@ -1,4 +1,7 @@
 (function () {
+  if (window.top && window.top !== window) {
+    return;
+  }
   if (window.__PAKE_FIND_SCRIPT__) {
     return;
   }

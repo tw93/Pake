@@ -356,7 +356,6 @@ pub fn run_app() {
     #[allow(deprecated)]
     let mut app_builder = tauri_app
         .plugin(window_state_plugin)
-        .plugin(tauri_plugin_oauth::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())

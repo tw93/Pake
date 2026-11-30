@@ -16,15 +16,17 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
 
 pub const PAGE: &str = "pake-settings.html";
 pub const PRESET: &str = "pake-settings.json";
-/// How often the runtime asks the page whether there is something new.
+/// Fast interval while initial carried settings settle or a settings window is active.
 pub const INTERVAL: Duration = Duration::from_secs(2);
+/// Low-frequency background check once settled with no settings window open.
+pub const IDLE_INTERVAL: Duration = Duration::from_secs(300);
 /// How long a restarting extension gets before the page and the app's pages load again.
 pub const RESTART_DELAY: Duration = Duration::from_secs(2);
 
@@ -36,11 +38,50 @@ pub const RESTART_SCRIPT: &str = "window.pakeSettings && pakeSettings.restart();
 /// The digests a store held, newest last; older ones fall off past this many.
 /// A carried copy is decided by `<name>.applied`, which never drops one.
 const REMEMBERED: usize = 64;
+const INITIAL_SETTLE_TICKS: u32 = 8;
+const WAKE_SETTLE_TICKS: u32 = 15;
+
+struct PollSchedule {
+    fast_ticks_remaining: u32,
+    idle_ticks: u32,
+}
 
 static STORE: OnceLock<PathBuf> = OnceLock::new();
 static APP: OnceLock<AppHandle> = OnceLock::new();
 /// The hosts' pollers run while this holds; a host clears it once it has no page left to ask.
 static POLLING: AtomicBool = AtomicBool::new(true);
+/// True while an extension settings window is open or initial apply is still under way.
+static ACTIVE: AtomicBool = AtomicBool::new(true);
+static POLLER_SYNC: OnceLock<(Mutex<PollSchedule>, Condvar)> = OnceLock::new();
+
+fn poller_sync() -> &'static (Mutex<PollSchedule>, Condvar) {
+    POLLER_SYNC.get_or_init(|| {
+        (
+            Mutex::new(PollSchedule {
+                fast_ticks_remaining: INITIAL_SETTLE_TICKS,
+                idle_ticks: 0,
+            }),
+            Condvar::new(),
+        )
+    })
+}
+
+/// Computes the next sleep duration for the settings poller: 2 seconds while
+/// active or settling, then exponential backoff up to `IDLE_INTERVAL` so an
+/// idle app does not wake the main thread every 2 seconds forever.
+pub fn next_poll_delay(needs_fast: bool, idle_ticks: u32) -> Duration {
+    if needs_fast {
+        return INTERVAL;
+    }
+    match idle_ticks {
+        0 => Duration::from_secs(4),
+        1 => Duration::from_secs(8),
+        2 => Duration::from_secs(16),
+        3 => Duration::from_secs(32),
+        4 => Duration::from_secs(60),
+        _ => IDLE_INTERVAL,
+    }
+}
 
 /// Where the copies and the digests go: the app's own data folder.
 pub fn set_store(app: &AppHandle, directory: PathBuf) {
@@ -54,6 +95,69 @@ pub fn polling() -> bool {
 
 pub fn stop_polling() {
     POLLING.store(false, Ordering::Relaxed);
+    let (_, condvar) = poller_sync();
+    condvar.notify_all();
+}
+
+/// Marks whether any extension is currently applying settings or showing a
+/// settings window. When transitioning from open to closed, keeps a short
+/// fast settle window so closing an options window captures final writes.
+pub fn set_active(active: bool) {
+    let was_active = ACTIVE.swap(active, Ordering::Relaxed);
+    if was_active && !active {
+        let (lock, _) = poller_sync();
+        if let Ok(mut state) = lock.lock() {
+            state.fast_ticks_remaining = state.fast_ticks_remaining.max(INITIAL_SETTLE_TICKS);
+            state.idle_ticks = 0;
+        }
+    }
+}
+
+/// Resets backoff when a probe observed a state transition or new snapshot.
+pub fn note_activity() {
+    let (lock, _) = poller_sync();
+    if let Ok(mut state) = lock.lock() {
+        state.fast_ticks_remaining = state.fast_ticks_remaining.max(INITIAL_SETTLE_TICKS);
+        state.idle_ticks = 0;
+    }
+}
+
+/// Wakes the background poller immediately when an extension settings page is
+/// opened so changes made there are saved promptly.
+pub fn wake_poller() {
+    ACTIVE.store(true, Ordering::Relaxed);
+    let (lock, condvar) = poller_sync();
+    if let Ok(mut state) = lock.lock() {
+        state.fast_ticks_remaining = WAKE_SETTLE_TICKS;
+        state.idle_ticks = 0;
+    }
+    condvar.notify_all();
+}
+
+/// Sleeps until the next scheduled settings check or an immediate `wake_poller`
+/// / `stop_polling` notification. Returns `false` once polling has stopped.
+pub fn wait_next_poll() -> bool {
+    if !polling() {
+        return false;
+    }
+    let (lock, condvar) = poller_sync();
+    let Ok(mut state) = lock.lock() else {
+        std::thread::sleep(INTERVAL);
+        return polling();
+    };
+    let active = ACTIVE.load(Ordering::Relaxed);
+    let needs_fast = active || state.fast_ticks_remaining > 0;
+    let delay = next_poll_delay(needs_fast, state.idle_ticks);
+    if state.fast_ticks_remaining > 0 {
+        state.fast_ticks_remaining -= 1;
+        state.idle_ticks = 0;
+    } else if !active {
+        state.idle_ticks = state.idle_ticks.saturating_add(1);
+    } else {
+        state.idle_ticks = 0;
+    }
+    let _ = condvar.wait_timeout(state, delay);
+    polling()
 }
 
 /// The app's own windows, which load again once an extension has its carried settings:
@@ -471,5 +575,18 @@ mod tests {
         let mut page = Page::new("silent".into(), Mode::Watch, false);
         assert_eq!(page.next(""), Action::Nothing);
         assert_eq!(page.next("failed 0 "), Action::Nothing);
+    }
+
+    #[test]
+    fn poll_schedule_backs_off_when_idle_and_stays_fast_when_active() {
+        assert_eq!(next_poll_delay(true, 0), INTERVAL);
+        assert_eq!(next_poll_delay(true, 10), INTERVAL);
+        assert_eq!(next_poll_delay(false, 0), Duration::from_secs(4));
+        assert_eq!(next_poll_delay(false, 1), Duration::from_secs(8));
+        assert_eq!(next_poll_delay(false, 2), Duration::from_secs(16));
+        assert_eq!(next_poll_delay(false, 3), Duration::from_secs(32));
+        assert_eq!(next_poll_delay(false, 4), Duration::from_secs(60));
+        assert_eq!(next_poll_delay(false, 5), IDLE_INTERVAL);
+        assert_eq!(next_poll_delay(false, 50), IDLE_INTERVAL);
     }
 }

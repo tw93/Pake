@@ -718,8 +718,12 @@ function openAuthNavigation(originalWindowOpen, url, name, specs) {
 // In the main window it is a precaution only; a first page that closed
 // itself there did not end the app in three runs without it.
 const WINDOW_CLOSE_DELAY_MS = 150;
+function isTopWindow() {
+  return !window.top || window === window.top;
+}
+
 function deferWindowClose() {
-  if (window !== window.top) return;
+  if (!isTopWindow() || typeof window.close !== "function") return;
   if (!/mac/i.test(getDesktopPlatform())) return;
   const nativeClose = window.close.bind(window);
   let pending = false;
@@ -760,19 +764,21 @@ function routeFrameLink(source, href) {
     console.error("[Pake] Failed to route frame link:", error);
   }
 }
-window.addEventListener("message", (event) => {
-  if (
-    event.data?.type !== "pake:frame-external-link" ||
-    typeof event.data.url !== "string" ||
-    !event.source ||
-    event.source === window
-  )
-    return;
-  routeFrameLink(event.source, event.data.url);
-});
-window.addEventListener("pagehide", () => {
-  pendingFrameLinks.length = 0;
-});
+if (isTopWindow()) {
+  window.addEventListener("message", (event) => {
+    if (
+      event.data?.type !== "pake:frame-external-link" ||
+      typeof event.data.url !== "string" ||
+      !event.source ||
+      event.source === window
+    )
+      return;
+    routeFrameLink(event.source, event.data.url);
+  });
+  window.addEventListener("pagehide", () => {
+    pendingFrameLinks.length = 0;
+  });
+}
 
 document.addEventListener("DOMContentLoaded", () => {
   const tauri = window.__PAKE_NATIVE__;
@@ -783,36 +789,43 @@ document.addEventListener("DOMContentLoaded", () => {
   const matchesInternalUrl = createInternalUrlMatcher(
     pakeConfig.internal_url_regex,
   );
+  const topWindow = isTopWindow();
 
-  if (!document.getElementById("pake-top-dom") && hasImmersiveHeader()) {
-    const topDom = document.createElement("div");
-    topDom.id = "pake-top-dom";
-    document.body.appendChild(topDom);
-  }
+  if (topWindow) {
+    if (!document.getElementById("pake-top-dom") && hasImmersiveHeader()) {
+      const topDom = document.createElement("div");
+      topDom.id = "pake-top-dom";
+      document.body.appendChild(topDom);
+    }
 
-  const domEl = document.getElementById("pake-top-dom");
+    const domEl = document.getElementById("pake-top-dom");
 
-  if (domEl) {
-    domEl.addEventListener("touchstart", () => {
-      appWindow.startDragging();
-    });
-
-    domEl.addEventListener("mousedown", (e) => {
-      e.preventDefault();
-      if (e.buttons === 1 && e.detail !== 2) {
+    if (domEl) {
+      domEl.addEventListener("touchstart", () => {
         appWindow.startDragging();
-      }
-    });
+      });
 
-    domEl.addEventListener("dblclick", () => {
-      toggleNativeFullscreen(appWindow);
-    });
-  }
+      domEl.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        if (e.buttons === 1 && e.detail !== 2) {
+          appWindow.startDragging();
+        }
+      });
 
-  if (window["pakeConfig"]?.disabled_web_shortcuts !== true) {
-    document.addEventListener("keydown", handleWindowFullscreenShortcut, true);
-    document.addEventListener("keyup", handleWebShortcut);
-    window.addEventListener("keydown", handleWindowShortcut);
+      domEl.addEventListener("dblclick", () => {
+        toggleNativeFullscreen(appWindow);
+      });
+    }
+
+    if (window["pakeConfig"]?.disabled_web_shortcuts !== true) {
+      document.addEventListener(
+        "keydown",
+        handleWindowFullscreenShortcut,
+        true,
+      );
+      document.addEventListener("keyup", handleWebShortcut);
+      window.addEventListener("keydown", handleWindowShortcut);
+    }
   }
 
   document.addEventListener("keydown", handleClipboardShortcut, true);
@@ -855,7 +868,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // WebView2 runs this script in subframes too, where IPC is denied for the
     // frame's own origin. Hand the link to the top page like frame_links.js.
-    if (window.top !== window) {
+    if (!topWindow) {
       window.top.postMessage({ type: "pake:frame-external-link", url }, "*");
       return;
     }
@@ -1202,13 +1215,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       // WebView2 runs this script in subframes too, where the app's own site
       // is the configured one, not the frame's address.
-      const ownSite =
-        window === window.top
-          ? isInternalUrl(popupUrl)
-          : matchesInternalUrl(
-              popupUrl,
-              window.pakeConfig?.url || window.location.href,
-            );
+      const ownSite = topWindow
+        ? isInternalUrl(popupUrl)
+        : matchesInternalUrl(
+            popupUrl,
+            window.pakeConfig?.url || window.location.href,
+          );
       if (
         /^https?:/i.test(popupUrl) &&
         (window.isAuthPopup(popupUrl, name) ||
@@ -1265,28 +1277,30 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   };
 
-  // The sender is untrusted even when it belongs to this webview. This bridge
-  // may only open external links, never navigate the top page or create auth
-  // windows on a sandboxed frame's behalf.
-  openFrameLink = (url) => {
-    if (
-      forceInternalNavigation ||
-      isInternalUrl(url) ||
-      window.isAuthLink(url)
-    ) {
-      return;
+  if (topWindow) {
+    // The sender is untrusted even when it belongs to this webview. This bridge
+    // may only open external links, never navigate the top page or create auth
+    // windows on a sandboxed frame's behalf.
+    openFrameLink = (url) => {
+      if (
+        forceInternalNavigation ||
+        isInternalUrl(url) ||
+        window.isAuthLink(url)
+      ) {
+        return;
+      }
+      handleExternalLink(url);
+    };
+    for (const { source, href } of pendingFrameLinks.splice(0)) {
+      routeFrameLink(source, href);
     }
-    handleExternalLink(url);
-  };
-  for (const { source, href } of pendingFrameLinks.splice(0)) {
-    routeFrameLink(source, href);
-  }
 
-  // Set the default zoom, There are problems with Loop without using try-catch.
-  try {
-    setDefaultZoom();
-  } catch (e) {
-    console.log(e);
+    // Set the default zoom, There are problems with Loop without using try-catch.
+    try {
+      setDefaultZoom();
+    } catch (e) {
+      console.log(e);
+    }
   }
 
   // Fix Chinese input method "Enter" on Safari.
@@ -1303,330 +1317,6 @@ document.addEventListener("DOMContentLoaded", () => {
     },
     true,
   );
-
-  // Language detection and texts
-  const isChinese = isChineseLanguage();
-
-  const menuTexts = {
-    // Media operations
-    downloadImage: isChinese ? "下载图片" : "Download Image",
-    downloadVideo: isChinese ? "下载视频" : "Download Video",
-    downloadFile: isChinese ? "下载文件" : "Download File",
-    copyAddress: isChinese ? "复制地址" : "Copy Address",
-    openInBrowser: isChinese ? "浏览器打开" : "Open in Browser",
-  };
-
-  // Menu theme configuration
-  const MENU_THEMES = {
-    dark: {
-      menu: {
-        background: "#2d2d2d",
-        border: "1px solid #404040",
-        color: "#ffffff",
-        shadow: "0 4px 16px rgba(0, 0, 0, 0.4)",
-      },
-      item: {
-        divider: "#404040",
-        hoverBg: "#404040",
-      },
-    },
-    light: {
-      menu: {
-        background: "#ffffff",
-        border: "1px solid #e0e0e0",
-        color: "#333333",
-        shadow: "0 4px 16px rgba(0, 0, 0, 0.15)",
-      },
-      item: {
-        divider: "#f0f0f0",
-        hoverBg: "#d0d0d0",
-      },
-    },
-  };
-
-  // Theme detection and menu styles
-  function getTheme() {
-    const prefersDark = window.matchMedia(
-      "(prefers-color-scheme: dark)",
-    ).matches;
-    return prefersDark ? "dark" : "light";
-  }
-
-  function getMenuStyles(theme = getTheme()) {
-    return MENU_THEMES[theme] || MENU_THEMES.light;
-  }
-
-  // Menu configuration constants
-  const MENU_CONFIG = {
-    id: "pake-context-menu",
-    minWidth: "120px", // Compact width for better UX
-    borderRadius: "6px", // Slightly more rounded for modern look
-    fontSize: "13px",
-    zIndex: "999999",
-    fontFamily:
-      "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif",
-    // Menu item dimensions
-    itemPadding: "8px 16px", // Increased vertical padding for better comfort
-    itemLineHeight: "1.2",
-    itemBorderRadius: "3px", // Subtle rounded corners for menu items
-    itemTransition: "background-color 0.1s ease",
-  };
-
-  // Create custom context menu
-  function createContextMenu() {
-    const contextMenu = document.createElement("div");
-    contextMenu.id = MENU_CONFIG.id;
-    const styles = getMenuStyles();
-
-    contextMenu.style.cssText = `
-      position: fixed;
-      background: ${styles.menu.background};
-      border: ${styles.menu.border};
-      border-radius: ${MENU_CONFIG.borderRadius};
-      box-shadow: ${styles.menu.shadow};
-      padding: 4px 0;
-      min-width: ${MENU_CONFIG.minWidth};
-      font-family: ${MENU_CONFIG.fontFamily};
-      font-size: ${MENU_CONFIG.fontSize};
-      color: ${styles.menu.color};
-      z-index: ${MENU_CONFIG.zIndex};
-      display: none;
-      user-select: none;
-    `;
-    document.body.appendChild(contextMenu);
-    return contextMenu;
-  }
-
-  function createMenuItem(text, onClick, divider = false) {
-    const item = document.createElement("div");
-    const styles = getMenuStyles();
-
-    item.style.cssText = `
-      padding: ${MENU_CONFIG.itemPadding};
-      cursor: pointer;
-      user-select: none;
-      font-weight: 400;
-      line-height: ${MENU_CONFIG.itemLineHeight};
-      transition: ${MENU_CONFIG.itemTransition};
-      white-space: nowrap;
-      border-radius: ${MENU_CONFIG.itemBorderRadius};
-      margin: 2px 4px;
-      border-bottom: ${divider ? `1px solid ${styles.item.divider}` : "none"};
-    `;
-    item.textContent = text;
-
-    item.addEventListener("mouseenter", () => {
-      item.style.backgroundColor = styles.item.hoverBg;
-    });
-
-    item.addEventListener("mouseleave", () => {
-      item.style.backgroundColor = "transparent";
-    });
-
-    item.addEventListener("click", (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      onClick();
-      hideContextMenu();
-    });
-
-    return item;
-  }
-
-  function showContextMenu(x, y, items) {
-    let contextMenu = document.getElementById(MENU_CONFIG.id);
-
-    // Always recreate menu to ensure theme is up-to-date
-    if (contextMenu) {
-      contextMenu.remove();
-    }
-    contextMenu = createContextMenu();
-
-    items.forEach((item) => {
-      contextMenu.appendChild(item);
-    });
-
-    contextMenu.style.left = x + "px";
-    contextMenu.style.top = y + "px";
-    contextMenu.style.display = "block";
-
-    // Adjust position if menu goes off screen
-    const rect = contextMenu.getBoundingClientRect();
-    if (rect.right > window.innerWidth) {
-      contextMenu.style.left = x - rect.width + "px";
-    }
-    if (rect.bottom > window.innerHeight) {
-      contextMenu.style.top = y - rect.height + "px";
-    }
-  }
-
-  function hideContextMenu() {
-    const contextMenu = document.getElementById(MENU_CONFIG.id);
-    if (contextMenu) {
-      contextMenu.style.display = "none";
-    }
-  }
-
-  function downloadImage(imageUrl) {
-    // Convert relative URLs to absolute
-    if (imageUrl.startsWith("/")) {
-      imageUrl = window.location.origin + imageUrl;
-    } else if (imageUrl.startsWith("./")) {
-      imageUrl = new URL(imageUrl, window.location.href).href;
-    } else if (
-      !imageUrl.startsWith("http") &&
-      !imageUrl.startsWith("data:") &&
-      !imageUrl.startsWith("blob:")
-    ) {
-      imageUrl = new URL(imageUrl, window.location.href).href;
-    }
-
-    // Generate filename from URL
-    const filename = getFilenameFromUrl(imageUrl) || "image";
-
-    // Handle different URL types
-    if (isSpecialDownload(imageUrl)) {
-      // Download blob:/data: natively so it works under strict CSP; the Rust
-      // on_download handler saves it to the Downloads folder.
-      triggerNativeDownload(imageUrl, filename);
-    } else {
-      // Regular HTTP(S) image
-      downloadFile(imageUrl, filename);
-    }
-  }
-
-  // Check if element is media (image or video)
-  function getMediaInfo(target) {
-    // Check for img tags
-    if (target.tagName.toLowerCase() === "img") {
-      return { isMedia: true, url: target.src, type: "image" };
-    }
-
-    // Check for video tags
-    if (target.tagName.toLowerCase() === "video") {
-      return {
-        isMedia: true,
-        url: target.src || target.currentSrc,
-        type: "video",
-      };
-    }
-
-    // Check for elements with background images
-    if (target.style && target.style.backgroundImage) {
-      const bgImage = target.style.backgroundImage;
-      const urlMatch = bgImage.match(/url\(["']?([^"')]+)["']?\)/);
-      if (urlMatch) {
-        return { isMedia: true, url: urlMatch[1], type: "image" };
-      }
-    }
-
-    // Check for parent elements with background images
-    const parentWithBg =
-      target && typeof target.closest === "function"
-        ? target.closest('[style*="background-image"]')
-        : null;
-    if (parentWithBg) {
-      const bgImage = parentWithBg.style.backgroundImage;
-      const urlMatch = bgImage.match(/url\(["']?([^"')]+)["']?\)/);
-      if (urlMatch) {
-        return { isMedia: true, url: urlMatch[1], type: "image" };
-      }
-    }
-
-    return { isMedia: false, url: "", type: "" };
-  }
-
-  // Simplified menu builder
-  function buildMenuItems(type, data) {
-    const items = [];
-
-    switch (type) {
-      case "media":
-        const downloadText =
-          data.type === "image"
-            ? menuTexts.downloadImage
-            : menuTexts.downloadVideo;
-        items.push(
-          createMenuItem(downloadText, () => downloadImage(data.url)),
-          createMenuItem(menuTexts.copyAddress, () =>
-            navigator.clipboard.writeText(data.url),
-          ),
-          createMenuItem(menuTexts.openInBrowser, () =>
-            invoke("plugin:shell|open", { path: data.url }),
-          ),
-        );
-        break;
-
-      case "link":
-        if (data.isFile) {
-          items.push(
-            createMenuItem(menuTexts.downloadFile, () => {
-              const filename = getFilenameFromUrl(data.url);
-              downloadFile(data.url, filename);
-            }),
-          );
-        }
-        items.push(
-          createMenuItem(menuTexts.copyAddress, () =>
-            navigator.clipboard.writeText(data.url),
-          ),
-          createMenuItem(menuTexts.openInBrowser, () =>
-            invoke("plugin:shell|open", { path: data.url }),
-          ),
-        );
-        break;
-    }
-
-    return items;
-  }
-
-  // Handle right-click context menu
-  document.addEventListener(
-    "contextmenu",
-    function (event) {
-      const target = event.target;
-
-      // Check for media elements (images/videos)
-      const mediaInfo = getMediaInfo(target);
-
-      // Check for links (but not if it's media)
-      const linkElement =
-        target && typeof target.closest === "function"
-          ? target.closest("a")
-          : null;
-      const isLink = linkElement && linkElement.href && !mediaInfo.isMedia;
-
-      // Only show custom menu for media or links
-      if (mediaInfo.isMedia || isLink) {
-        event.preventDefault();
-        event.stopPropagation();
-
-        let menuItems = [];
-
-        if (mediaInfo.isMedia) {
-          menuItems = buildMenuItems("media", mediaInfo);
-        } else if (isLink) {
-          const linkUrl = linkElement.href;
-          menuItems = buildMenuItems("link", {
-            url: linkUrl,
-            isFile: isDownloadableFile(linkUrl),
-          });
-        }
-
-        showContextMenu(event.clientX, event.clientY, menuItems);
-      }
-      // For all other elements, let browser's default context menu handle it
-    },
-    true,
-  );
-
-  // Hide context menu when clicking elsewhere
-  document.addEventListener("click", hideContextMenu);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
-      hideContextMenu();
-    }
-  });
 });
 
 // Bridge the Web Notification + Web Badging APIs to Pake's Rust commands so
@@ -1635,6 +1325,7 @@ document.addEventListener("DOMContentLoaded", () => {
 // for DOMContentLoaded so feature-detection on Notification/setAppBadge
 // returns the polyfill before site scripts run.
 (function () {
+  if (!isTopWindow()) return;
   const invoke = window.__PAKE_NATIVE__?.core?.invoke;
   if (!invoke) return;
   if (typeof EventTarget !== "function" || typeof Event !== "function") return;
@@ -1953,52 +1644,71 @@ function decodeFilenameSegment(segment) {
   }
 }
 
-function getFilenameFromUrl(url) {
+function getFilenameFromUrl(url, options = {}) {
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const isImage = options?.isImage === true;
+
+  if (typeof url === "string" && url.startsWith("data:")) {
+    // Read only the MIME type: stop at ';' (params) or ',' (data), whichever
+    // comes first, so the encoding or payload never leaks into the extension.
+    const semicolon = url.indexOf(";");
+    const comma = url.indexOf(",");
+    let end = url.length;
+    if (semicolon !== -1) end = Math.min(end, semicolon);
+    if (comma !== -1) end = Math.min(end, comma);
+    const mime = url.substring(5, end).toLowerCase();
+    if (mime.startsWith("image/")) {
+      let ext = mime.substring(6).split("+")[0] || "png";
+      if (ext === "jpeg") ext = "jpg";
+      return `image-${timestamp}.${ext}`;
+    }
+    const subtype = mime.includes("/") ? mime.split("/")[1].split("+")[0] : "";
+    const dataExtMap = {
+      pdf: "pdf",
+      zip: "zip",
+      csv: "csv",
+      json: "json",
+      plain: "txt",
+      xml: "xml",
+      html: "html",
+    };
+    const mapped = dataExtMap[subtype];
+    return mapped ? `download-${timestamp}.${mapped}` : `download-${timestamp}`;
+  }
+
   try {
-    const urlPath = new URL(url).pathname;
-    let filename = decodeFilenameSegment(
+    const parsedUrl = new URL(url);
+    const urlPath = parsedUrl.pathname;
+    const rawSegment = decodeFilenameSegment(
       urlPath.substring(urlPath.lastIndexOf("/") + 1),
-    );
+    ).trim();
+    const segment = rawSegment === "." || rawSegment === ".." ? "" : rawSegment;
 
-    // If no filename or no extension, generate one
-    if (!filename || !filename.includes(".")) {
-      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-
-      // Detect image type from URL or data URI
-      if (url.startsWith("data:image/")) {
-        // Read only the MIME subtype: stop at ';' (params) or ',' (data),
-        // whichever comes first, so we never fold the encoding/payload into
-        // the extension. Map structured suffixes (svg+xml -> svg) and jpeg.
-        const semicolon = url.indexOf(";");
-        const comma = url.indexOf(",");
-        let end = url.length;
-        if (semicolon !== -1) end = Math.min(end, semicolon);
-        if (comma !== -1) end = Math.min(end, comma);
-        let ext = url.substring(11, end).split("+")[0];
-        if (ext === "jpeg") ext = "jpg";
-        filename = `image-${timestamp}.${ext}`;
-      } else {
-        // Default to common image extensions based on common patterns
-        if (url.includes("jpg") || url.includes("jpeg")) {
-          filename = `image-${timestamp}.jpg`;
-        } else if (url.includes("png")) {
-          filename = `image-${timestamp}.png`;
-        } else if (url.includes("gif")) {
-          filename = `image-${timestamp}.gif`;
-        } else if (url.includes("webp")) {
-          filename = `image-${timestamp}.webp`;
-        } else if (url.includes("svg")) {
-          filename = `image-${timestamp}.svg`;
-        } else {
-          filename = `image-${timestamp}.png`; // default
-        }
-      }
+    if (segment && segment.includes(".") && !segment.startsWith(".")) {
+      return segment;
     }
 
-    return filename;
+    if (isImage) {
+      const lower = url.toLowerCase();
+      if (/\.(jpe?g)(?:$|[?#&])|[?&]format=jpe?g\b/.test(lower)) {
+        return `image-${timestamp}.jpg`;
+      }
+      if (/\.gif(?:$|[?#&])|[?&]format=gif\b/.test(lower)) {
+        return `image-${timestamp}.gif`;
+      }
+      if (/\.webp(?:$|[?#&])|[?&]format=webp\b/.test(lower)) {
+        return `image-${timestamp}.webp`;
+      }
+      if (/\.svg(?:$|[?#&])|[?&]format=svg\b/.test(lower)) {
+        return `image-${timestamp}.svg`;
+      }
+      return `image-${timestamp}.png`;
+    }
+
+    // Leave extensionless link downloads without a fake .png suffix so the
+    // Rust download handler can apply Content-Disposition or Content-Type.
+    return segment || `download-${timestamp}`;
   } catch (e) {
-    // Fallback for invalid URLs
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    return `image-${timestamp}.png`;
+    return isImage ? `image-${timestamp}.png` : `download-${timestamp}`;
   }
 }

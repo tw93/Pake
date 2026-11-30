@@ -79,6 +79,80 @@ fn build_proxy_browser_arg(url: &Url) -> Option<String> {
     }
 }
 
+/// True when the configured Windows user agent is unset or matches Pake's
+/// default desktop Chrome template, allowing Evergreen WebView2 to report its
+/// real Chromium version with `Edg/...` stripped.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn uses_default_windows_user_agent(configured: &str) -> bool {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let Some(rest) = trimmed.strip_prefix(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/",
+    ) else {
+        return false;
+    };
+    let Some(major) = rest.strip_suffix(".0.0.0 Safari/537.36") else {
+        return false;
+    };
+    !major.is_empty() && major.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Removes WebView2's `Edg/<version>` suffix token so sites see a standard
+/// Chromium user agent at the installed Evergreen WebView2's exact version.
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
+fn strip_webview2_edg_token(ua: &str) -> String {
+    let mut out = String::with_capacity(ua.len());
+    let mut rest = ua;
+    while let Some(pos) = rest.find(" Edg/") {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos + 5..];
+        match after.find(char::is_whitespace) {
+            Some(end) => rest = &after[end..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_owned()
+}
+
+#[cfg(target_os = "windows")]
+fn apply_dynamic_webview2_user_agent(webview: &tauri::webview::PlatformWebview, fallback: &str) {
+    use webview2_com::take_pwstr;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings2;
+    use windows_core::{Interface, HSTRING, PWSTR};
+
+    let updated = unsafe {
+        (|| -> windows_core::Result<()> {
+            let settings = webview
+                .controller()
+                .CoreWebView2()?
+                .Settings()?
+                .cast::<ICoreWebView2Settings2>()?;
+            let mut raw = PWSTR::null();
+            settings.UserAgent(&mut raw)?;
+            let current = take_pwstr(raw);
+            let cleaned = strip_webview2_edg_token(&current);
+            let target = if cleaned.is_empty() {
+                fallback
+            } else {
+                cleaned.as_str()
+            };
+            if !target.is_empty() && target != current {
+                settings.SetUserAgent(&HSTRING::from(target))?;
+            }
+            Ok(())
+        })()
+    };
+    if let Err(error) = updated {
+        eprintln!("[Pake] Could not strip Edg token from WebView2 user agent: {error}");
+    }
+}
+
 pub struct MultiWindowState {
     pub pake_config: PakeConfig,
     pub tauri_config: Config,
@@ -849,13 +923,24 @@ fn build_window(
         }
     });
 
+    #[cfg(target_os = "windows")]
+    let dynamic_windows_ua = uses_default_windows_user_agent(user_agent);
+
     let mut window_builder = WebviewWindowBuilder::new(app, label, url)
         .title(effective_title)
         // Linux builds every window hidden and shows it once its title bar is in.
         .visible(visible && !cfg!(target_os = "linux"))
-        .user_agent(user_agent)
         .resizable(window_config.resizable)
         .maximized(window_config.maximize);
+
+    #[cfg(target_os = "windows")]
+    if !dynamic_windows_ua && !user_agent.is_empty() {
+        window_builder = window_builder.user_agent(user_agent);
+    }
+    #[cfg(not(target_os = "windows"))]
+    if !user_agent.is_empty() {
+        window_builder = window_builder.user_agent(user_agent);
+    }
 
     // A size preset can be taller than the screen (the tablet one is 820x1180),
     // so the first window fits the primary monitor's work area; a size the
@@ -1094,16 +1179,24 @@ fn build_window(
         // so use it without exposing another CLI/config option. Web-created
         // popups keep their own native window.
         if use_native_window_tabbing {
-            window_builder = window_builder
-                .tabbing_identifier(&tauri_config.identifier)
-                .on_document_title_changed(|window, title| {
-                    if !title.trim().is_empty() {
-                        if let Err(error) = window.set_title(&title) {
-                            eprintln!("[Pake] Failed to update the macOS tab title: {error}");
-                        }
-                    }
-                });
+            window_builder = window_builder.tabbing_identifier(&tauri_config.identifier);
         }
+    }
+
+    if new_window_features.is_none() {
+        #[cfg(target_os = "macos")]
+        let sync_tab_title = use_native_window_tabbing;
+        window_builder = window_builder.on_document_title_changed(move |window, title| {
+            if window.label() == "pake" {
+                crate::app::invoke::sync_title_unread_badge(window.app_handle(), &title);
+            }
+            #[cfg(target_os = "macos")]
+            if sync_tab_title && !title.trim().is_empty() {
+                if let Err(error) = window.set_title(&title) {
+                    eprintln!("[Pake] Failed to update the macOS tab title: {error}");
+                }
+            }
+        });
     }
 
     // Windows and Linux: set data_directory before proxy_url
@@ -1287,10 +1380,14 @@ fn build_window(
     #[cfg(target_os = "windows")]
     {
         let password_autosave = window_config.password_autosave_enabled();
+        let fallback_ua = user_agent.to_owned();
         if let Err(error) = window.with_webview(move |webview| {
             set_password_autosave(&webview, password_autosave);
+            if dynamic_windows_ua {
+                apply_dynamic_webview2_user_agent(&webview, &fallback_ua);
+            }
         }) {
-            eprintln!("[Pake] Failed to access WebView2 for password autosave: {error}");
+            eprintln!("[Pake] Failed to access WebView2 for settings setup: {error}");
         }
     }
 
@@ -1298,6 +1395,9 @@ fn build_window(
     // for filters added ahead of the first navigation.
     #[cfg(all(target_os = "windows", feature = "content-blocking"))]
     if !config.content_blocking.is_empty() {
+        if let Ok(directory) = app.path().app_data_dir() {
+            crate::app::content_blocking::set_store_dir(directory);
+        }
         let names = config.content_blocking.clone();
         if let Err(error) = window.with_webview(move |webview| {
             crate::app::content_blocking::install(&webview, &names);
@@ -1715,5 +1815,33 @@ mod site_style_tests {
         let popup: serde_json::Value =
             serde_json::from_str(&page_config(&window, true, true)).unwrap();
         assert_eq!(popup["page_popup"], true);
+    }
+
+    #[test]
+    fn dynamic_windows_user_agent_strips_edg_suffix_and_preserves_custom_strings() {
+        let config: PakeConfig = serde_json::from_str(include_str!("../../pake.json")).unwrap();
+        assert!(super::uses_default_windows_user_agent(
+            &config.user_agent.windows
+        ));
+        assert!(super::uses_default_windows_user_agent(""));
+        assert!(!super::uses_default_windows_user_agent(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148"
+        ));
+        assert!(!super::uses_default_windows_user_agent(
+            "CustomDesktopClient/2.0"
+        ));
+
+        assert_eq!(
+            super::strip_webview2_edg_token(
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 Edg/158.0.3124.51"
+            ),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36"
+        );
+        assert_eq!(
+            super::strip_webview2_edg_token(
+                "Mozilla/5.0 Chrome/158.0.0.0 Edg/158.0.1.2 Custom/1.0"
+            ),
+            "Mozilla/5.0 Chrome/158.0.0.0 Custom/1.0"
+        );
     }
 }

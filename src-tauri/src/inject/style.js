@@ -1,13 +1,16 @@
-window.addEventListener("DOMContentLoaded", (_event) => {
-  // Applies to every app.
-  const globalContentCSS = `
+(function () {
+  if (window.top && window.top !== window) return;
+
+  window.addEventListener("DOMContentLoaded", (_event) => {
+    // Applies to every app.
+    const globalContentCSS = `
     html::-webkit-scrollbar {
       display: none !important;
     }
   `;
 
-  // Window drag strip shared by every immersive header.
-  const dragBarCSS = `
+    // Window drag strip shared by every immersive header.
+    const dragBarCSS = `
     #pake-top-dom:active {
       cursor: grabbing;
       cursor: -webkit-grabbing;
@@ -27,22 +30,22 @@ window.addEventListener("DOMContentLoaded", (_event) => {
     }
   `;
 
-  // Site tweaks only load on their own hosts (and subdomains), so a site
-  // packaged by a user never inherits rules written for another app.
-  // `content` applies on every platform; `immersive` only under the macOS
-  // hidden title bar, where the traffic lights overlap the page.
-  const siteStyles = [
-    {
-      hosts: ["chatgpt.com", "chat.openai.com"],
-      immersive: `
+    // Site tweaks only load on their own hosts (and subdomains), so a site
+    // packaged by a user never inherits rules written for another app.
+    // `content` applies on every platform; `immersive` only under the macOS
+    // hidden title bar, where the traffic lights overlap the page.
+    const siteStyles = [
+      {
+        hosts: ["chatgpt.com", "chat.openai.com"],
+        immersive: `
         #app-shell-sidebar > div {
           padding-top: 24px;
         }
       `,
-    },
-    {
-      hosts: ["x.com", "twitter.com"],
-      content: `
+      },
+      {
+        hosts: ["x.com", "twitter.com"],
+        content: `
         #react-root [data-testid="placementTracking"] article,
         #react-root a[href*="quick_promote_web"] {
           display: none !important;
@@ -195,10 +198,10 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           }
         }
       `,
-    },
-    {
-      hosts: ["grok.com"],
-      immersive: `
+      },
+      {
+        hosts: ["grok.com"],
+        immersive: `
         .flex.w-full.h-full.overflow-hidden{
           padding-top:20px;
         }
@@ -207,10 +210,10 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           padding-top: 24px;
         }
       `,
-    },
-    {
-      hosts: ["chat.deepseek.com"],
-      immersive: `
+      },
+      {
+        hosts: ["chat.deepseek.com"],
+        immersive: `
         body:not(.rtl) ._5a20a69 {
           margin-left: 84px;
         }
@@ -219,40 +222,40 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           padding-top: 16px;
         }
       `,
-    },
-    {
-      hosts: ["gemini.google.com"],
-      immersive: `
+      },
+      {
+        hosts: ["gemini.google.com"],
+        immersive: `
         .side-nav-menu-button {
           margin-left: 76px !important;
         }
       `,
-    },
-    {
-      hosts: ["notion.so", "notion.com"],
-      immersive: `
+      },
+      {
+        hosts: ["notion.so", "notion.com"],
+        immersive: `
         #notion-app .notion-sidebar,#notion-app .notion-topbar{
           padding-top: 20px;
           box-sizing: content-box;
         }
       `,
-    },
-    {
-      hosts: ["excalidraw.com"],
-      immersive: `
+      },
+      {
+        hosts: ["excalidraw.com"],
+        immersive: `
         #root > .excalidraw-app> .excalidraw-container .App-menu.App-menu_top{
           margin-top: 15px;
         }
       `,
-    },
-    {
-      hosts: ["youtube.com"],
-      content: `
+      },
+      {
+        hosts: ["youtube.com"],
+        content: `
         #masthead-ad {
           display: none !important;
         }
       `,
-      immersive: `
+        immersive: `
         #layout > ytmusic-nav-bar{
           padding-top: 20px;
         }
@@ -265,10 +268,10 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           height: 68px;
         }
       `,
-    },
-    {
-      hosts: ["xiaohongshu.com"],
-      content: `
+      },
+      {
+        hosts: ["xiaohongshu.com"],
+        content: `
         #app > header > div > div.menu,
         #app > div.layout > div.main-container > div.side-bar > li.divider {
           display: none !important;
@@ -287,7 +290,7 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           display: none;
         }
       `,
-      immersive: `
+        immersive: `
         #app > div.layout > div.header-container.showSearchBoxOrHeaderFixed > header > a {
           padding-top:10px;
         }
@@ -300,66 +303,67 @@ window.addEventListener("DOMContentLoaded", (_event) => {
           padding-top: 20px;
         }
       `,
-    },
-    {
-      hosts: ["v.flomoapp.com"],
-      content: `
+      },
+      {
+        hosts: ["v.flomoapp.com"],
+        content: `
         #page #footer-wrapper {
           display: none !important;
         }
       `,
-    },
-    {
-      hosts: ["qwerty.kaiyi.cool"],
-      content: `
+      },
+      {
+        hosts: ["qwerty.kaiyi.cool"],
+        content: `
         #root > main > footer.justify-center.ease-in {
           visibility: hidden !important;
         }
       `,
-    },
-    {
-      hosts: ["lizhi.dengdengju.com", "lizhi.turkyden.com"],
-      content: `
+      },
+      {
+        hosts: ["lizhi.dengdengju.com", "lizhi.turkyden.com"],
+        content: `
         #root > div > div.fixed.top-0.left-0.w-64.h-screen.p-10.pb-0.flex.flex-col.justify-between > div > div.space-y-4 > a:nth-child(3) {
           display: none !important;
         }
       `,
-    },
-  ];
+      },
+    ];
 
-  const hostname = window.location.hostname;
-  const matchedSites = siteStyles.filter(({ hosts }) =>
-    hosts.some((host) => hostname === host || hostname.endsWith(`.${host}`)),
-  );
-  // An app whose extension restyles the site (`site_styles: false`, set by
-  // the runtime builder) keeps only the window rules: the content tweaks
-  // would fight the extension's own layout.
-  const siteStylesOn = window["pakeConfig"]?.site_styles !== false;
-  const siteCSS = (key) =>
-    matchedSites.map((site) => site[key] || "").join("\n");
+    const hostname = window.location.hostname;
+    const matchedSites = siteStyles.filter(({ hosts }) =>
+      hosts.some((host) => hostname === host || hostname.endsWith(`.${host}`)),
+    );
+    // An app whose extension restyles the site (`site_styles: false`, set by
+    // the runtime builder) keeps only the window rules: the content tweaks
+    // would fight the extension's own layout.
+    const siteStylesOn = window["pakeConfig"]?.site_styles !== false;
+    const siteCSS = (key) =>
+      matchedSites.map((site) => site[key] || "").join("\n");
 
-  const injectStyle = (css, id) => {
-    if (typeof window.__PAKE_INJECT_STYLE__ === "function") {
-      window.__PAKE_INJECT_STYLE__(css, id);
-    } else {
-      const styleElement = document.createElement("style");
-      styleElement.id = id;
-      styleElement.textContent = css;
-      document.head.appendChild(styleElement);
+    const injectStyle = (css, id) => {
+      if (typeof window.__PAKE_INJECT_STYLE__ === "function") {
+        window.__PAKE_INJECT_STYLE__(css, id);
+      } else {
+        const styleElement = document.createElement("style");
+        styleElement.id = id;
+        styleElement.textContent = css;
+        document.head.appendChild(styleElement);
+      }
+    };
+
+    injectStyle(
+      globalContentCSS + (siteStylesOn ? siteCSS("content") : ""),
+      "pake-content-style",
+    );
+
+    // Top spacing adapts to head-hiding scenarios
+    const isMac = /Mac/i.test(navigator.userAgent);
+    if (hasImmersiveHeader(window["pakeConfig"])) {
+      const topPaddingCSS = isMac
+        ? siteCSS("immersive") + dragBarCSS
+        : dragBarCSS;
+      injectStyle(topPaddingCSS, "pake-top-padding-style");
     }
-  };
-
-  injectStyle(
-    globalContentCSS + (siteStylesOn ? siteCSS("content") : ""),
-    "pake-content-style",
-  );
-
-  // Top spacing adapts to head-hiding scenarios
-  const isMac = /Mac/i.test(navigator.userAgent);
-  if (hasImmersiveHeader(window["pakeConfig"])) {
-    const topPaddingCSS = isMac
-      ? siteCSS("immersive") + dragBarCSS
-      : dragBarCSS;
-    injectStyle(topPaddingCSS, "pake-top-padding-style");
-  }
-});
+  });
+})();

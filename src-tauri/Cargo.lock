@@ -2886,7 +2886,6 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-http",
  "tauri-plugin-notification",
- "tauri-plugin-oauth",
  "tauri-plugin-opener",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
@@ -2895,6 +2894,7 @@ dependencies = [
  "webkit2gtk",
  "webkit2gtk-sys",
  "webview2-com",
+ "windows",
  "windows-core",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
@@ -4485,21 +4485,6 @@ dependencies = [
  "time",
  "url",
  "zbus 5.19.0",
-]
-
-[[package]]
-name = "tauri-plugin-oauth"
-version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de12964768a2beb9d673580694f45211bb354336e7b127476bde807093c047e3"
-dependencies = [
- "httparse",
- "log",
- "serde",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
- "url",
 ]
 
 [[package]]

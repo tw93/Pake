@@ -7,19 +7,18 @@ const { user_agent: userAgent } = JSON.parse(
 );
 
 describe('default user agents', () => {
-  // YouTube withholds caption tokens from a "Chrome" that runs on WebKit, so
-  // captions never load in Linux apps that claim Chrome (#1406).
   it.each(['macos', 'linux'])(
-    '%s claims the WebKit engine it runs on',
+    '%s uses a fresh WebKit user agent so WebKit/WebKitGTK sites keep captions (#1406)',
     (os) => {
       expect(userAgent[os]).toMatch(
-        /AppleWebKit\/605\.1\.15 .*Safari\/605\.1\.15$/,
+        /AppleWebKit\/605\.1\.15 .*Version\/27\.0 Safari\/605\.1\.15$/,
       );
       expect(userAgent[os]).not.toContain('Chrome/');
     },
   );
 
-  it('windows claims Chromium, matching WebView2', () => {
-    expect(userAgent.windows).toContain('Chrome/');
+  it('windows uses a fresh desktop Chrome user agent without wrapper tokens', () => {
+    expect(userAgent.windows).toMatch(/Chrome\/158\.0\.0\.0 Safari\/537\.36$/);
+    expect(userAgent.windows).not.toMatch(/Edg\/|Tauri|Electron/i);
   });
 });

@@ -53,6 +53,8 @@ fn button_titles() -> (&'static str, &'static str) {
     match UiLanguage::system() {
         UiLanguage::English => ("OK", "Cancel"),
         UiLanguage::SimplifiedChinese | UiLanguage::TraditionalChinese => ("好", "取消"),
+        UiLanguage::German => ("OK", "Abbrechen"),
+        UiLanguage::French => ("OK", "Annuler"),
     }
 }
 

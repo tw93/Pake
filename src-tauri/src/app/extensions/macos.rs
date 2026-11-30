@@ -493,8 +493,7 @@ fn start_settings() {
         return;
     }
     std::thread::spawn(|| {
-        while settings::polling() {
-            std::thread::sleep(settings::INTERVAL);
+        while settings::wait_next_poll() {
             dispatch::Queue::main().exec_async(poll_settings);
         }
     });
@@ -550,11 +549,25 @@ fn settings_webview_of(name: &str) -> Option<Retained<AnyObject>> {
 }
 
 fn poll_settings() {
-    let names: Vec<String> = HOST.with_borrow(|host| {
-        host.as_ref()
-            .map(|host| host.settings.keys().cloned().collect())
-            .unwrap_or_default()
+    let (names, active): (Vec<String>, bool) = HOST.with_borrow(|host| {
+        let Some(host) = host.as_ref() else {
+            return (Vec::new(), false);
+        };
+        let applying = host
+            .settings
+            .values()
+            .any(|(_, page)| page.mode != Mode::Watch);
+        let any_window_open = host.pages.values().any(|window| unsafe {
+            let visible: bool = msg_send![&**window, isVisible];
+            let minimized: bool = msg_send![&**window, isMiniaturized];
+            visible || minimized
+        });
+        (
+            host.settings.keys().cloned().collect(),
+            applying || any_window_open,
+        )
     });
+    settings::set_active(active);
     for name in names {
         let Some(webview) = settings_webview_of(&name) else {
             continue;
@@ -570,6 +583,9 @@ fn settings_answered(name: &str, answer: &str) {
         let (_, page) = host.as_mut()?.settings.get_mut(name)?;
         Some(page.next(answer))
     });
+    if !matches!(action, None | Some(Action::Nothing)) {
+        settings::note_activity();
+    }
     let Some(webview) = settings_webview_of(name) else {
         return;
     };
@@ -728,6 +744,7 @@ pub fn supported() -> bool {
 /// Shows the settings page of the extension in folder `id` in a window of its
 /// own: the popup a browser would hang from its toolbar, or its options page.
 pub fn open_page(id: &str) {
+    settings::wake_poller();
     let page = HOST.with_borrow(|host| {
         host.as_ref()?
             .listed

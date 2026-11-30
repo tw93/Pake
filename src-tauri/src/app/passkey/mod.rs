@@ -615,6 +615,10 @@ pub fn prompt_reason(creating: bool, rp_id: &str, language: UiLanguage) -> Strin
         (UiLanguage::SimplifiedChinese, false) => format!("登录 {rp_id}"),
         (UiLanguage::TraditionalChinese, true) => format!("為 {rp_id} 儲存通行密鑰"),
         (UiLanguage::TraditionalChinese, false) => format!("登入 {rp_id}"),
+        (UiLanguage::German, true) => format!("einen Passkey für {rp_id} zu sichern"),
+        (UiLanguage::German, false) => format!("sich bei {rp_id} anzumelden"),
+        (UiLanguage::French, true) => format!("enregistrer une clé d'accès pour {rp_id}"),
+        (UiLanguage::French, false) => format!("vous connecter à {rp_id}"),
     }
 }
 
@@ -624,6 +628,8 @@ pub fn picker_text(rp_id: &str, language: UiLanguage) -> (String, &'static str, 
         UiLanguage::English => (format!("Sign In to {rp_id}"), "Continue", "Cancel"),
         UiLanguage::SimplifiedChinese => (format!("登录 {rp_id}"), "继续", "取消"),
         UiLanguage::TraditionalChinese => (format!("登入 {rp_id}"), "繼續", "取消"),
+        UiLanguage::German => (format!("Bei {rp_id} anmelden"), "Weiter", "Abbrechen"),
+        UiLanguage::French => (format!("Se connecter à {rp_id}"), "Continuer", "Annuler"),
     }
 }
 
@@ -636,6 +642,14 @@ pub fn existing_text(rp_id: &str, language: UiLanguage) -> (String, &'static str
         UiLanguage::TraditionalChinese => {
             (format!("這個應用程式裡已經有 {rp_id} 的通行密鑰"), "好")
         }
+        UiLanguage::German => (
+            format!("Diese App hat bereits einen Passkey für {rp_id}"),
+            "OK",
+        ),
+        UiLanguage::French => (
+            format!("Cette application possède déjà une clé d'accès pour {rp_id}"),
+            "OK",
+        ),
     }
 }
 
@@ -656,6 +670,16 @@ pub fn missing_text(rp_id: &str, language: UiLanguage) -> (String, &'static str,
             format!("這個應用程式裡沒有 {rp_id} 的通行密鑰"),
             "iCloud 鑰匙圈裡的通行密鑰在這裡無法使用，可以先用其他方式登入，再到網站設定裡加入通行密鑰。",
             "好",
+        ),
+        UiLanguage::German => (
+            format!("Kein Passkey für {rp_id}"),
+            "Passkeys aus dem iCloud-Schlüsselbund können in dieser App nicht verwendet werden. Melden Sie sich auf andere Weise an und fügen Sie dann in den Einstellungen der Website einen Passkey hinzu.",
+            "OK",
+        ),
+        UiLanguage::French => (
+            format!("Aucune clé d'accès pour {rp_id}"),
+            "Les clés d'accès du trousseau iCloud ne peuvent pas être utilisées dans cette application. Connectez-vous autrement, puis ajoutez une clé d'accès dans les réglages du site.",
+            "OK",
         ),
     }
 }
@@ -988,11 +1012,7 @@ mod tests {
 
     #[test]
     fn prompts_are_written_in_every_language() {
-        for language in [
-            UiLanguage::English,
-            UiLanguage::SimplifiedChinese,
-            UiLanguage::TraditionalChinese,
-        ] {
+        for language in UiLanguage::all() {
             assert!(prompt_reason(true, "x.com", language).contains("x.com"));
             assert!(prompt_reason(false, "x.com", language).contains("x.com"));
             let (title, accept, cancel) = picker_text("x.com", language);
