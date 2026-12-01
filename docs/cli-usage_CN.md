@@ -90,6 +90,7 @@ pake ./dist --name MyTool
 | `--width`                   | 窗口宽度（默认：1200px）             | `--width 1400`                                 |
 | `--height`                  | 窗口高度（默认：780px）              | `--height 900`                                 |
 | `--hide-title-bar`          | 隐藏标题栏（仅 macOS）               | `--hide-title-bar`                             |
+| `--navigation-buttons`      | 在标题栏显示前进/后退按钮（仅 macOS） | `--navigation-buttons`                         |
 | `--hide-window-decorations` | 隐藏原生窗口装饰（仅 Windows/Linux） | `--hide-window-decorations`                    |
 | `--debug`                   | 启用开发者工具                       | `--debug`                                      |
 | `--config`                  | 从 JSON 配置文件读取选项             | `--config app.json`                            |

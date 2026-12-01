@@ -58,6 +58,11 @@
       "description": "macOS only: hide title bar (immersive header).",
       "default": false
     },
+    "navigationButtons": {
+      "type": "boolean",
+      "description": "macOS only: show Back and Forward buttons in the title bar.",
+      "default": false
+    },
     "hideWindowDecorations": {
       "type": "boolean",
       "description": "Windows/Linux only: hide native window decorations.",

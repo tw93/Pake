@@ -44,6 +44,8 @@ export function buildWindowConfigOverrides(
   const platformHideOnClose = options.hideOnClose ?? platform === 'darwin';
   const platformHideTitleBar =
     platform === 'darwin' ? options.hideTitleBar : false;
+  const platformNavigationButtons =
+    platform === 'darwin' ? Boolean(options.navigationButtons) : false;
   const platformHideWindowDecorations =
     platform !== 'darwin' ? options.hideWindowDecorations : false;
   return {
@@ -53,6 +55,7 @@ export function buildWindowConfigOverrides(
     maximize: options.maximize,
     resizable: options.resizable ?? true,
     hide_title_bar: platformHideTitleBar,
+    navigation_buttons: platformNavigationButtons,
     hide_window_decorations: platformHideWindowDecorations,
     activation_shortcut: options.activationShortcut,
     always_on_top: options.alwaysOnTop,
@@ -621,6 +624,11 @@ export async function mergeConfig(
   if (options.hideTitleBar && platform !== 'darwin') {
     logger.warn(
       '✼ --hide-title-bar is only supported on macOS and will be ignored on this platform.',
+    );
+  }
+  if (options.navigationButtons && platform !== 'darwin') {
+    logger.warn(
+      '✼ --navigation-buttons is only supported on macOS and will be ignored on this platform.',
     );
   }
   if (options.hideWindowDecorations && platform === 'darwin') {

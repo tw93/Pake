@@ -101,6 +101,27 @@ describe('buildWindowConfigOverrides', () => {
     ).toBe(false);
   });
 
+  it('only forwards navigationButtons on macOS', () => {
+    expect(
+      buildWindowConfigOverrides(
+        { ...makeOptions(), navigationButtons: true },
+        'darwin',
+      ).navigation_buttons,
+    ).toBe(true);
+    expect(
+      buildWindowConfigOverrides(
+        { ...makeOptions(), navigationButtons: true },
+        'linux',
+      ).navigation_buttons,
+    ).toBe(false);
+    expect(
+      buildWindowConfigOverrides(
+        { ...makeOptions(), navigationButtons: true },
+        'win32',
+      ).navigation_buttons,
+    ).toBe(false);
+  });
+
   it('only forwards hideWindowDecorations on Windows and Linux', () => {
     expect(
       buildWindowConfigOverrides(

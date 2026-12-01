@@ -32,6 +32,9 @@ export interface PakeCliOptions {
   // Enable immersive header, default false. macOS only.
   hideTitleBar: boolean;
 
+  // Show Back and Forward buttons in the title bar, default false. macOS only.
+  navigationButtons: boolean;
+
   // Hide native window decorations, default false. Windows and Linux only.
   hideWindowDecorations: boolean;
 
@@ -185,6 +188,7 @@ export interface PlatformSpecific<T> {
 export interface WindowConfig {
   url: string;
   hide_title_bar: boolean;
+  navigation_buttons: boolean;
   hide_window_decorations: boolean;
   fullscreen: boolean;
   maximize: boolean;

@@ -90,6 +90,7 @@ The table lists the common options, `pake --help` shows every option, and each o
 | `--width`                   | Window width (default: 1200px)                      | `--width 1400`                                 |
 | `--height`                  | Window height (default: 780px)                      | `--height 900`                                 |
 | `--hide-title-bar`          | Immersive header (macOS only)                       | `--hide-title-bar`                             |
+| `--navigation-buttons`      | Show Back and Forward buttons in title bar (macOS)  | `--navigation-buttons`                         |
 | `--hide-window-decorations` | Hide native window decorations (Windows/Linux only) | `--hide-window-decorations`                    |
 | `--debug`                   | Enable development tools                            | `--debug`                                      |
 | `--config`                  | Load options from a JSON config file                | `--config app.json`                            |

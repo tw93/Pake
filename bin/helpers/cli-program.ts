@@ -51,6 +51,11 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
     .option('--fullscreen', 'Start in full screen', DEFAULT.fullscreen)
     .option('--hide-title-bar', 'For Mac, hide title bar', DEFAULT.hideTitleBar)
     .option(
+      '--navigation-buttons',
+      'For Mac, show Back and Forward buttons in the title bar',
+      DEFAULT.navigationButtons,
+    )
+    .option(
       '--hide-window-decorations',
       'Hide native window decorations on Windows and Linux',
       DEFAULT.hideWindowDecorations,
