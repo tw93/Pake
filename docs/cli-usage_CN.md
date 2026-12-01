@@ -83,20 +83,20 @@ pake ./dist --name MyTool
 
 常用选项先看下表，`pake --help` 能列出全部选项，后面逐个给出完整说明。
 
-| 选项                        | 描述                                 | 示例                                           |
-| --------------------------- | ------------------------------------ | ---------------------------------------------- |
-| `--name`                    | 应用程序名称                         | `--name "Weekly"`                              |
-| `--icon`                    | 自定义图标（可选，自动获取网站图标） | `--icon https://cdn.tw93.fun/pake/weekly.icns` |
-| `--width`                   | 窗口宽度（默认：1200px）             | `--width 1400`                                 |
-| `--height`                  | 窗口高度（默认：780px）              | `--height 900`                                 |
-| `--hide-title-bar`          | 隐藏标题栏（仅 macOS）               | `--hide-title-bar`                             |
+| 选项                        | 描述                                  | 示例                                           |
+| --------------------------- | ------------------------------------- | ---------------------------------------------- |
+| `--name`                    | 应用程序名称                          | `--name "Weekly"`                              |
+| `--icon`                    | 自定义图标（可选，自动获取网站图标）  | `--icon https://cdn.tw93.fun/pake/weekly.icns` |
+| `--width`                   | 窗口宽度（默认：1200px）              | `--width 1400`                                 |
+| `--height`                  | 窗口高度（默认：780px）               | `--height 900`                                 |
+| `--hide-title-bar`          | 隐藏标题栏（仅 macOS）                | `--hide-title-bar`                             |
 | `--navigation-buttons`      | 在标题栏显示前进/后退按钮（仅 macOS） | `--navigation-buttons`                         |
-| `--hide-window-decorations` | 隐藏原生窗口装饰（仅 Windows/Linux） | `--hide-window-decorations`                    |
-| `--debug`                   | 启用开发者工具                       | `--debug`                                      |
-| `--config`                  | 从 JSON 配置文件读取选项             | `--config app.json`                            |
-| `--json`                    | stdout 输出机器可读结果（自动化用）  | `--json`                                       |
-| `--help`                    | 显示全部 CLI 选项                    | `--help`                                       |
-| `--version`                 | 显示 CLI 版本                        | `--version`                                    |
+| `--hide-window-decorations` | 隐藏原生窗口装饰（仅 Windows/Linux）  | `--hide-window-decorations`                    |
+| `--debug`                   | 启用开发者工具                        | `--debug`                                      |
+| `--config`                  | 从 JSON 配置文件读取选项              | `--config app.json`                            |
+| `--json`                    | stdout 输出机器可读结果（自动化用）   | `--json`                                       |
+| `--help`                    | 显示全部 CLI 选项                     | `--help`                                       |
+| `--version`                 | 显示 CLI 版本                         | `--version`                                    |
 
 #### [name]
 
