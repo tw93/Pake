@@ -87,8 +87,8 @@ runs:
       if: env.SETUP_RUST == 'true' && runner.os == 'Windows'
       uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
       with:
-        toolchain: stable-x86_64-msvc
-        target: x86_64-pc-windows-msvc
+        toolchain: ${{ runner.arch == 'ARM64' && 'stable' || 'stable-x86_64-msvc' }}
+        target: ${{ runner.arch == 'ARM64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
 
     - name: Setup Rust for macOS
       if: env.SETUP_RUST == 'true' && runner.os == 'macOS'
@@ -136,11 +136,12 @@ runs:
       run: |
         try {
           # Download and install WIX Toolset v3.11
-          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311.exe" -OutFile "wix311.exe"
-          Start-Process -FilePath "wix311.exe" -ArgumentList "/quiet" -Wait
+          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix311rtm/wix311-binaries.zip" -OutFile "wix311.zip"
+          Expand-Archive -Path "wix311.zip" -DestinationPath "C:\wix311" -Force
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\wix311"
           Write-Host "✅ WIX Toolset installed successfully"
         } catch {
-          Write-Error "Failed to install WIX Toolset: $($_.Exception.Message)"
+          Write-Error "Failed to setup WiX Toolset: $($_.Exception.Message)"
           exit 1
         }
 
@@ -160,5 +161,5 @@ runs:
       uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         workspaces: "src-tauri -> target"
-        shared-key: "pake-build-${{ runner.os }}"
+        shared-key: "pake-build-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}"
         save-if: ${{ inputs.rust-cache-save == 'true' }}
