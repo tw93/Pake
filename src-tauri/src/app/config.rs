@@ -411,6 +411,7 @@ mod tests {
             "send_notification",
             "close_notification",
             "set_zoom",
+            "plugin:opener|open_url",
             "plugin:window|is_fullscreen",
         ] {
             for label in ["pake", "pake-1"] {
@@ -580,5 +581,18 @@ mod tests {
             "pake",
             Some("https://example.com/")
         ));
+        for forbidden in [
+            "plugin:opener|open_path",
+            "plugin:opener|reveal_item_in_dir",
+        ] {
+            assert!(
+                !allows(&acl, forbidden, "pake", None),
+                "unexpected local permission for {forbidden}"
+            );
+            assert!(
+                !allows(&acl, forbidden, "pake", Some("https://example.com/")),
+                "unexpected remote permission for {forbidden}"
+            );
+        }
     }
 }

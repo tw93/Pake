@@ -4,11 +4,6 @@
   "version": "3.21.0",
   "app": {
     "withGlobalTauri": false,
-    "trayIcon": {
-      "iconPath": "png/weekly_512.png",
-      "iconAsTemplate": false,
-      "id": "pake-tray"
-    },
     "security": {
       "headers": {},
       "csp": null

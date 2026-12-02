@@ -17,8 +17,8 @@
 
 use super::{
     assertion_message, existing_text, failure_reply, finish_create, finish_get, missing_text,
-    picker_labels, picker_text, plan_create, plan_get, prompt_reason, resolve_rp_id, Envelope,
-    Failure, Origin, Request, Store, HANDLER_NAME,
+    picker_labels, picker_text, plan_create, plan_get, prompt_reason, resolve_rp_id,
+    should_show_missing_notice, Envelope, Failure, Origin, Request, Store, HANDLER_NAME,
 };
 use crate::util::UiLanguage;
 use block2::{DynBlock, RcBlock};
@@ -29,6 +29,7 @@ use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize, NSString};
 use objc2_web_kit::{WKScriptMessage, WKScriptMessageHandlerWithReply, WKUserContentController};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -338,6 +339,7 @@ struct Ceremony {
 
 thread_local! {
     static CURRENT: RefCell<Option<Ceremony>> = const { RefCell::new(None) };
+    static NOTICED_MISSING: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
 /// Update the running ceremony, only if it is still the one holding `token`.
@@ -592,8 +594,12 @@ fn create(
     store_path: PathBuf,
     origin: Origin,
     options: super::CreateOptions,
+    user_active: bool,
     reply: Reply,
 ) {
+    if !user_active {
+        return reply.fail(Failure::NotAllowed);
+    }
     let Ok(store) = load(&store_path) else {
         return reply.fail(Failure::NotAllowed);
     };
@@ -649,7 +655,11 @@ fn create(
             let Ok(mut store) = load(&store_path) else {
                 return reply.fail(Failure::NotAllowed);
             };
+            let rp_id = passkey.rp_id.clone();
             store.upsert(passkey);
+            NOTICED_MISSING.with(|noticed| {
+                noticed.borrow_mut().remove(&rp_id);
+            });
             match save(&store_path, &store) {
                 Ok(()) => reply.send(answer),
                 Err(error) => {
@@ -693,8 +703,12 @@ fn get(
     store_path: PathBuf,
     origin: Origin,
     options: super::GetOptions,
+    user_active: bool,
     reply: Reply,
 ) {
+    if !user_active {
+        return reply.fail(Failure::NotAllowed);
+    }
     // An unreadable store is left as it is (load logged it): saying there is
     // no passkey would send the user to add one, which create then refuses.
     let Ok(store) = load(&store_path) else {
@@ -706,6 +720,12 @@ fn get(
     };
     match plan.candidates.len() {
         0 => {
+            let show_notice = NOTICED_MISSING.with(|noticed| {
+                should_show_missing_notice(&plan.rp_id, user_active, &mut noticed.borrow_mut())
+            });
+            if !show_notice {
+                return reply.fail(Failure::NotAllowed);
+            }
             let (title, line, button) = missing_text(&plan.rp_id, UiLanguage::system());
             notice(
                 mtm,
@@ -839,8 +859,14 @@ fn receive(
         })
     });
     match request {
-        Request::Create { options } => create(mtm, window, store_path, origin, options, reply),
-        Request::Get { options } => get(mtm, window, store_path, origin, options, reply),
+        Request::Create {
+            options,
+            user_active,
+        } => create(mtm, window, store_path, origin, options, user_active, reply),
+        Request::Get {
+            options,
+            user_active,
+        } => get(mtm, window, store_path, origin, options, user_active, reply),
         Request::Available | Request::Cancel => {}
     }
 }

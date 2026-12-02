@@ -42,6 +42,8 @@ struct Host {
     store: Retained<WKWebsiteDataStore>,
     // The controller holds its delegate weakly.
     _delegate: Retained<HostDelegate>,
+    // Each extension popup webview holds its UI delegate weakly.
+    page_ui_delegate: Retained<ExtensionPageUIDelegate>,
     pending: usize,
     opened: bool,
     callbacks: Vec<Callback>,
@@ -343,6 +345,37 @@ impl HostDelegate {
     }
 }
 
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements and ExtensionPageUIDelegate has no Drop.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "PakeExtensionPageUIDelegate"]
+    struct ExtensionPageUIDelegate;
+
+    unsafe impl NSObjectProtocol for ExtensionPageUIDelegate {}
+
+    impl ExtensionPageUIDelegate {
+        // Extension popups (e.g. a Done button) call `window.close()`; without a
+        // UIDelegate implementing `webViewDidClose:`, WebKit ignores it.
+        #[unsafe(method(webViewDidClose:))]
+        fn did_close(&self, webview: &AnyObject) {
+            unsafe {
+                let window: *mut AnyObject = msg_send![webview, window];
+                if !window.is_null() {
+                    let _: () = msg_send![window, close];
+                }
+            }
+        }
+    }
+);
+
+impl ExtensionPageUIDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 /// A webview configuration that carries the extension controller, or `None`
 /// where WebKit has none (before macOS 15.4) or nothing is installed.
 ///
@@ -400,6 +433,7 @@ fn start(mtm: MainThreadMarker, directory: &Path, incognito: bool) -> Option<Hos
     };
     let window = HostWindow::new(mtm);
     let delegate = HostDelegate::new(mtm, window.clone());
+    let page_ui_delegate = ExtensionPageUIDelegate::new(mtm);
     unsafe { controller.setDelegate(Some(ProtocolObject::from_ref(&*delegate))) };
 
     for folder in &folders {
@@ -428,6 +462,7 @@ fn start(mtm: MainThreadMarker, directory: &Path, incognito: bool) -> Option<Hos
         window,
         store,
         _delegate: delegate,
+        page_ui_delegate,
         pending: folders.len(),
         opened: false,
         callbacks: Vec::new(),
@@ -804,6 +839,7 @@ fn show_page(id: &str, page: Option<&str>) {
             let webview: Allocated<AnyObject> = msg_send![class!(WKWebView), alloc];
             let webview: Retained<AnyObject> =
                 msg_send![webview, initWithFrame: frame, configuration: &*configuration];
+            let _: () = msg_send![&*webview, setUIDelegate: &*host.page_ui_delegate];
             // Titled, closable, miniaturizable, resizable; buffered backing.
             let window: Allocated<AnyObject> = msg_send![class!(NSWindow), alloc];
             let window: Retained<AnyObject> = msg_send![

@@ -79,7 +79,7 @@ describe('a popup its page closes', () => {
   it('closes the window on Windows, where Wry destroys only the web view', () => {
     // The popup had answered its opener and stayed on screen, empty.
     expect(buildWindow()).toMatch(
-      /#\[cfg\(target_os = "windows"\)\]\s+if page_popup \{[\s\S]+?core\.add_WindowCloseRequested\([\s\S]+?if let Err\(error\) = popup\.close\(\)/,
+      /#\[cfg\(target_os = "windows"\)\]\s+if page_popup(?:\s*\|\|\s*label == "extension-settings")? \{[\s\S]+?core\.add_WindowCloseRequested\([\s\S]+?if let Err\(error\) = popup\.close\(\)/,
     );
   });
 

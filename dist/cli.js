@@ -3,9 +3,9 @@ import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
 import path from 'path';
+import os from 'os';
 import fsExtra from 'fs-extra';
 import prompts from 'prompts';
-import os from 'os';
 import { execa, execaSync } from 'execa';
 import crypto from 'crypto';
 import ora from 'ora';
@@ -77,7 +77,6 @@ var type = "module";
 var exports$1 = "./dist/cli.js";
 var license = "GPL-3.0-or-later";
 var dependencies = {
-	"@tauri-apps/api": "~2.12.5",
 	"@tauri-apps/cli": "^2.12.6",
 	chalk: "^6.0.1",
 	commander: "^15.1.0",
@@ -1730,7 +1729,7 @@ async function writeAllConfigs(tauriConf, platform) {
 }
 async function mergeConfig(url, options, tauriConf) {
     await copyTemplateConfigs();
-    const { appVersion, userAgent, showSystemTray, useLocalFile, identifier, name = 'pake-app', installerLanguage, wasm, camera, microphone, } = options;
+    const { appVersion, userAgent, showSystemTray, useLocalFile, identifier, name = 'pake-app', installerLanguage, camera, microphone, } = options;
     const platform = asSupportedPlatform(process.platform);
     if (options.hideTitleBar && platform !== 'darwin') {
         logger.warn('✼ --hide-title-bar is only supported on macOS and will be ignored on this platform.');
@@ -1807,9 +1806,6 @@ let tauriConfig = {
     bundle: platformConfig.bundle,
     app: {
         ...CommonConf.app,
-        trayIcon: {
-            ...(platformConfig?.app?.trayIcon ?? {}),
-        },
     },
     build: CommonConf.build,
     pake: pakeConf,
@@ -2057,7 +2053,7 @@ class BaseBuilder {
             const stat = await fsExtra.stat(artifactPath);
             let sizeBytes = stat.size;
             if (stat.isDirectory()) {
-                sizeBytes = await BaseBuilder.getPathSize(artifactPath);
+                sizeBytes = await this.getPathSize(artifactPath);
             }
             this.artifacts.push({
                 path: path.resolve(artifactPath),
@@ -2074,14 +2070,14 @@ class BaseBuilder {
             });
         }
     }
-    static async getPathSize(directory) {
+    async getPathSize(directory) {
         let size = 0;
         for (const entry of await fsExtra.readdir(directory, {
             withFileTypes: true,
         })) {
             const entryPath = path.join(directory, entry.name);
             if (entry.isDirectory()) {
-                size += await BaseBuilder.getPathSize(entryPath);
+                size += await this.getPathSize(entryPath);
             }
             else if (entry.isFile()) {
                 size += (await fsExtra.stat(entryPath)).size;
@@ -2370,12 +2366,11 @@ class BaseBuilder {
     }
     getMacOSMajorVersion() {
         try {
-            const os = require('os');
             const release = os.release();
             const majorVersion = parseInt(release.split('.')[0], 10);
-            return majorVersion;
+            return Number.isNaN(majorVersion) ? 0 : majorVersion;
         }
-        catch (error) {
+        catch {
             return 0; // Disable proxy feature if version detection fails
         }
     }
@@ -2799,7 +2794,7 @@ class LinuxBuilder extends BaseBuilder {
                 executable: 'tar',
                 args: ['-xf', path.join(controlDir, dataArchive), '-C', dataDir],
             });
-            const installedSize = await this.getDirectorySize(dataDir);
+            const installedSize = await this.getPathSize(dataDir);
             const pkgInfo = `pkgname = ${packageName}
 pkgbase = ${packageName}
 pkgver = ${version}-1
@@ -2859,21 +2854,6 @@ post_remove() {
             }
             await fsExtra.remove(workDir);
         }
-    }
-    async getDirectorySize(directory) {
-        let size = 0;
-        for (const entry of await fsExtra.readdir(directory, {
-            withFileTypes: true,
-        })) {
-            const entryPath = path.join(directory, entry.name);
-            if (entry.isDirectory()) {
-                size += await this.getDirectorySize(entryPath);
-            }
-            else if (entry.isFile()) {
-                size += (await fsExtra.stat(entryPath)).size;
-            }
-        }
-        return size;
     }
     // Override buildAndCopy to ensure currentBuildType is synced if called directly, though the loop above handles it most of the time.
     async buildAndCopy(url, target, logSuccess = true) {
@@ -3650,16 +3630,15 @@ async function handleIcon(options, url) {
  * Generates icon service URLs for a domain
  */
 function generateIconServiceUrls(domain) {
-    const logoDevUrls = API_KEYS.logoDev
+    const logoDevUrls = [...API_KEYS.logoDev]
         .sort(() => Math.random() - 0.5)
         .map((token) => `https://img.logo.dev/${domain}?token=${token}&format=png&size=256`);
-    const brandfetchUrls = API_KEYS.brandfetch
+    const brandfetchUrls = [...API_KEYS.brandfetch]
         .sort(() => Math.random() - 0.5)
         .map((key) => `https://cdn.brandfetch.io/${domain}/w/400/h/400?c=${key}`);
     return [
         ...logoDevUrls,
         ...brandfetchUrls,
-        `https://logo.clearbit.com/${domain}?size=256`,
         `https://www.google.com/s2/favicons?domain=${domain}&sz=256`,
         `https://favicon.is/${domain}`,
         `https://${domain}/favicon.ico`,

@@ -71,17 +71,18 @@ describe('download HTTP status handling', () => {
     );
   });
 
-  it('keeps download path heuristics narrow (no SPA roots)', () => {
+  it('keeps download path heuristics empty (no SPA roots)', () => {
     const patternsBlock = eventSource.match(
       /const DOWNLOAD_PATH_PATTERNS = \[([\s\S]*?)\];/,
     )?.[1];
-    expect(patternsBlock).toBeTruthy();
+    expect(patternsBlock).not.toBeUndefined();
+    expect(patternsBlock!.trim()).toBe('');
     expect(patternsBlock).not.toContain('/assets/');
     expect(patternsBlock).not.toContain('/dist/');
     expect(patternsBlock).not.toContain('/files/');
     expect(patternsBlock).not.toContain('/attachments/');
     expect(patternsBlock).not.toContain('/releases/');
-    expect(patternsBlock).toContain('/download/');
+    expect(patternsBlock).not.toContain('/download/');
   });
 
   it('toasts download progress on the calling window, not a hard-coded main label', () => {

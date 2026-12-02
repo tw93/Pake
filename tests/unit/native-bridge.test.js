@@ -77,7 +77,10 @@ describe("Pake's native bridge", () => {
       ["plugin:window|minimize", { label: "pake-2" }],
       ["plugin:window|set_resizable", { label: "pake-2", value: true }],
       ["plugin:window|theme", { label: "pake-2" }],
-      ["plugin:shell|open", { path: "https://example.com", with: undefined }],
+      [
+        "plugin:opener|open_url",
+        { url: "https://example.com", with: undefined },
+      ],
       ["set_zoom", { percent: 90 }],
     ]);
   });

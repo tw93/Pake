@@ -1,3 +1,4 @@
+import os from 'os';
 import path from 'path';
 import fsExtra from 'fs-extra';
 import chalk from 'chalk';
@@ -97,7 +98,7 @@ export default abstract class BaseBuilder {
       const stat = await fsExtra.stat(artifactPath);
       let sizeBytes = stat.size;
       if (stat.isDirectory()) {
-        sizeBytes = await BaseBuilder.getPathSize(artifactPath);
+        sizeBytes = await this.getPathSize(artifactPath);
       }
       this.artifacts.push({
         path: path.resolve(artifactPath),
@@ -114,14 +115,14 @@ export default abstract class BaseBuilder {
     }
   }
 
-  private static async getPathSize(directory: string): Promise<number> {
+  protected async getPathSize(directory: string): Promise<number> {
     let size = 0;
     for (const entry of await fsExtra.readdir(directory, {
       withFileTypes: true,
     })) {
       const entryPath = path.join(directory, entry.name);
       if (entry.isDirectory()) {
-        size += await BaseBuilder.getPathSize(entryPath);
+        size += await this.getPathSize(entryPath);
       } else if (entry.isFile()) {
         size += (await fsExtra.stat(entryPath)).size;
       }
@@ -540,11 +541,10 @@ export default abstract class BaseBuilder {
 
   protected getMacOSMajorVersion(): number {
     try {
-      const os = require('os');
       const release = os.release();
       const majorVersion = parseInt(release.split('.')[0], 10);
-      return majorVersion;
-    } catch (error) {
+      return Number.isNaN(majorVersion) ? 0 : majorVersion;
+    } catch {
       return 0; // Disable proxy feature if version detection fails
     }
   }

@@ -353,13 +353,15 @@ pub fn run_app() {
         .with_filter(|label| !label.starts_with(app::window::POPUP_WINDOW_LABEL_PREFIX))
         .build();
 
-    #[allow(deprecated)]
     let mut app_builder = tauri_app
         .plugin(window_state_plugin)
         .plugin(tauri_plugin_http::init())
-        .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_opener::init()); // Add this
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        );
 
     // Only add single instance plugin if multiple instances are not allowed
     if !multi_instance {

@@ -417,4 +417,24 @@ describe('BaseBuilder guards', () => {
       'cargo:rerun-if-changed=.pake/tauri.conf.json',
     );
   });
+
+  it('enables macos-proxy on macOS 14+ without CJS require', () => {
+    const builder = new TestBuilder({ debug: false } as any);
+    const releaseSpy = vi.spyOn(os, 'release');
+
+    releaseSpy.mockReturnValue('23.6.0');
+    expect((builder as any).getMacOSMajorVersion()).toBe(23);
+    if (process.platform === 'darwin') {
+      expect((builder as any).getBuildFeatures()).toEqual([
+        'cli-build',
+        'macos-proxy',
+      ]);
+    }
+
+    releaseSpy.mockReturnValue('22.6.0');
+    expect((builder as any).getMacOSMajorVersion()).toBe(22);
+    if (process.platform === 'darwin') {
+      expect((builder as any).getBuildFeatures()).toEqual(['cli-build']);
+    }
+  });
 });

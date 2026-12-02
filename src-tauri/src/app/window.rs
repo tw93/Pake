@@ -1070,8 +1070,12 @@ fn build_window(
 
     window_builder = window_builder
         .initialization_script(include_str!("../inject/event.js"))
-        .initialization_script(include_str!("../inject/style.js"))
-        .initialization_script(include_str!("../inject/theme_refresh.js"));
+        .initialization_script(include_str!("../inject/style.js"));
+
+    if !window_config.dark_mode {
+        window_builder =
+            window_builder.initialization_script(include_str!("../inject/theme_refresh.js"));
+    }
 
     #[cfg(target_os = "macos")]
     if window_config.title_bar_follows_page() {
@@ -1527,9 +1531,10 @@ fn build_window(
 
     // WebView2 raises WindowCloseRequested for the same call, and Wry answers
     // by destroying the web view's own container, which left the popup's frame
-    // on screen with nothing in it (measured in a Windows 11 VM).
+    // on screen with nothing in it (measured in a Windows 11 VM). Extension
+    // settings windows (e.g. a popup's Done button) close the same way.
     #[cfg(target_os = "windows")]
-    if page_popup {
+    if page_popup || label == "extension-settings" {
         let popup = window.clone();
         if let Err(error) = window.with_webview(move |webview| {
             use webview2_com::WindowCloseRequestedEventHandler;

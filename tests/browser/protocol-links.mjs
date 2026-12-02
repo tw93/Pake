@@ -41,8 +41,8 @@ for (const frame of [false, true]) {
               window.__PAKE_NATIVE__ = {
                 core: {
                   invoke: (cmd, args) => {
-                    if (cmd === "plugin:shell|open")
-                      window.opened.push(args.path);
+                    if (cmd === "plugin:opener|open_url")
+                      window.opened.push(args.url);
                     return Promise.resolve();
                   },
                 },

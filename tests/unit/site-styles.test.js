@@ -48,47 +48,72 @@ describe("site styles", () => {
   });
 
   it("loads a site's rules on its host and subdomains", () => {
-    expect(injectedStyles("x.com").content).toContain("#react-root");
     expect(injectedStyles("music.youtube.com").immersive).toContain(
       "ytmusic-nav-bar",
     );
     expect(injectedStyles("www.notion.so").immersive).toContain(
       ".notion-sidebar",
     );
+    expect(injectedStyles("grok.com").immersive).toContain(
+      '#grok-app-root [data-sidebar="sidebar"]',
+    );
+    expect(injectedStyles("grok.com").immersive).not.toContain(
+      ".flex.w-full.h-full.overflow-hidden",
+    );
+  });
+
+  it("omits removed brittle site content hacks and hashed selectors", () => {
+    expect(injectedStyles("youtube.com").content).not.toContain("#masthead-ad");
+    expect(injectedStyles("x.com").content).not.toContain("#react-root");
+    expect(injectedStyles("xiaohongshu.com").content).not.toContain(
+      ".avatar.logged-in",
+    );
+    expect(injectedStyles("xiaohongshu.com").immersive).toContain(
+      "#header-area .logoIcon .user-info",
+    );
+    expect(injectedStyles("chat.deepseek.com").immersive).not.toContain(
+      "._5a20a69",
+    );
+    expect(injectedStyles("v.flomoapp.com").content).not.toContain(
+      "#footer-wrapper",
+    );
+    expect(injectedStyles("qwerty.kaiyi.cool").content).not.toContain(
+      "footer.justify-center",
+    );
+    expect(injectedStyles("lizhi.dengdengju.com").content).not.toContain(
+      "a:nth-child(3)",
+    );
   });
 
   it("does not match lookalike hosts", () => {
-    expect(injectedStyles("notx.com").content).not.toContain("#react-root");
-    expect(injectedStyles("x.com.example.org").content).not.toContain(
-      "#react-root",
+    expect(injectedStyles("notyoutube.com").immersive).not.toContain(
+      "ytd-masthead",
+    );
+    expect(injectedStyles("youtube.com.example.org").immersive).not.toContain(
+      "ytd-masthead",
+    );
+    expect(injectedStyles("notnotion.so").immersive).not.toContain(
+      ".notion-sidebar",
     );
   });
 
   it("keeps site immersive spacing to the macOS hidden title bar", () => {
-    expect(injectedStyles("chat.deepseek.com").immersive).toContain(
-      "._5a20a69",
+    expect(injectedStyles("youtube.com").immersive).toContain("ytd-masthead");
+    expect(
+      injectedStyles("youtube.com", { mac: false }).immersive,
+    ).not.toContain("ytd-masthead");
+    expect(injectedStyles("youtube.com", { immersive: false }).immersive).toBe(
+      "",
     );
-    expect(
-      injectedStyles("chat.deepseek.com", { mac: false }).immersive,
-    ).not.toContain("._5a20a69");
-    expect(
-      injectedStyles("chat.deepseek.com", { immersive: false }).immersive,
-    ).toBe("");
   });
 
-  it("leaves a site's content rules to an extension that restyles it", () => {
-    const off = injectedStyles("x.com", { pakeConfig: { site_styles: false } });
+  it("keeps global and window immersive rules when site_styles is false", () => {
+    const off = injectedStyles("youtube.com", {
+      pakeConfig: { site_styles: false },
+    });
     expect(off.content).toContain("html::-webkit-scrollbar");
-    expect(off.content).not.toContain("#react-root");
     // The window's own rules stay: the drag strip and the traffic-light room.
     expect(off.immersive).toContain("#pake-top-dom");
-    expect(
-      injectedStyles("chat.deepseek.com", {
-        pakeConfig: { site_styles: false },
-      }).immersive,
-    ).toContain("._5a20a69");
-    expect(
-      injectedStyles("x.com", { pakeConfig: { site_styles: true } }).content,
-    ).toContain("#react-root");
+    expect(off.immersive).toContain("ytd-masthead");
   });
 });

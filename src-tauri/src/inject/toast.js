@@ -7,8 +7,9 @@
     // `action` names a Pake command a click on the toast runs (showing a finished
     // download in the file manager); such a toast stays twice as long.
     function pakeToast(msg, action) {
+      if (!document.body) return;
       const m = document.createElement("div");
-      m.innerHTML = msg;
+      m.textContent = msg;
       m.style.cssText =
         "max-width:60%;min-width: 80px;padding:0 12px;height: 32px;color: rgb(255, 255, 255);line-height: 32px;text-align: center;border-radius: 8px;position: fixed; bottom:24px;right: 28px;z-index: 999999;background: rgba(0, 0, 0,.8);font-size: 13px;";
       if (action) {
@@ -26,7 +27,7 @@
             "transform " + d + "s ease-in, opacity " + d + "s ease-in";
           m.style.opacity = "0";
           setTimeout(function () {
-            document.body.removeChild(m);
+            m.remove();
           }, d * 1000);
         },
         action ? 6000 : 3000,

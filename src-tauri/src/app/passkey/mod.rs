@@ -262,6 +262,28 @@ pub struct Envelope {
     pub request: Request,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Whether a sign-in request with no saved passkey should raise the modal notice
+/// explaining that iCloud Keychain passkeys cannot be used here.
+///
+/// Unprompted requests (page-load probes or background retries without active user
+/// activation) stay silent so sites like x.com never pop up a sheet unasked; even
+/// on a user click, each relying party is noticed at most once per session so a
+/// site that retries after `NotAllowedError` cannot spam sheets.
+pub fn should_show_missing_notice(
+    rp_id: &str,
+    user_active: bool,
+    noticed: &mut std::collections::HashSet<String>,
+) -> bool {
+    if !user_active {
+        return false;
+    }
+    noticed.insert(rp_id.to_owned())
+}
+
 /// What the page asked, as `passkey.js` posts it: WebAuthn's options with every buffer in base64url.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -271,10 +293,14 @@ pub enum Request {
     Create {
         #[serde(rename = "publicKey")]
         options: CreateOptions,
+        #[serde(default = "default_true", rename = "userActive")]
+        user_active: bool,
     },
     Get {
         #[serde(rename = "publicKey")]
         options: GetOptions,
+        #[serde(default = "default_true", rename = "userActive")]
+        user_active: bool,
     },
 }
 
@@ -788,7 +814,7 @@ mod tests {
 
     fn create_request(json: serde_json::Value) -> CreateOptions {
         match serde_json::from_value::<Request>(json).unwrap() {
-            Request::Create { options } => options,
+            Request::Create { options, .. } => options,
             other => panic!("{other:?}"),
         }
     }
@@ -923,7 +949,7 @@ mod tests {
 
     fn get_request(json: serde_json::Value) -> GetOptions {
         match serde_json::from_value::<Request>(json).unwrap() {
-            Request::Get { options } => options,
+            Request::Get { options, .. } => options,
             other => panic!("{other:?}"),
         }
     }
@@ -1029,5 +1055,91 @@ mod tests {
         assert!(enabled(false, false));
         assert!(!enabled(true, false));
         assert!(!enabled(false, true));
+    }
+
+    #[test]
+    fn missing_passkey_notice_requires_user_activation_and_shows_once_per_rp() {
+        let mut noticed = std::collections::HashSet::new();
+        // Background page-load probes never raise a modal and do not consume the notice.
+        assert!(!should_show_missing_notice("x.com", false, &mut noticed));
+        assert!(!should_show_missing_notice("x.com", false, &mut noticed));
+        assert!(noticed.is_empty());
+
+        // The first user-initiated request explains the iCloud Keychain limit once.
+        assert!(should_show_missing_notice("x.com", true, &mut noticed));
+        // Automatic retries within the same session stay silent.
+        assert!(!should_show_missing_notice("x.com", true, &mut noticed));
+        // A different relying party still gets its one-time notice.
+        assert!(should_show_missing_notice("github.com", true, &mut noticed));
+    }
+
+    #[test]
+    fn get_request_reads_user_active_and_defaults_to_true() {
+        let passive: Envelope = serde_json::from_value(serde_json::json!({
+            "kind": "get",
+            "id": 9,
+            "userActive": false,
+            "publicKey": { "challenge": "AQ" }
+        }))
+        .unwrap();
+        assert!(matches!(
+            passive.request,
+            Request::Get {
+                user_active: false,
+                ..
+            }
+        ));
+
+        let omitted: Envelope = serde_json::from_value(serde_json::json!({
+            "kind": "get",
+            "id": 10,
+            "publicKey": { "challenge": "AQ" }
+        }))
+        .unwrap();
+        assert!(matches!(
+            omitted.request,
+            Request::Get {
+                user_active: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn create_request_reads_user_active_and_defaults_to_true() {
+        let mut passive = sample_create();
+        passive["id"] = serde_json::json!(11);
+        passive["userActive"] = serde_json::json!(false);
+        let passive: Envelope = serde_json::from_value(passive).unwrap();
+        assert!(matches!(
+            passive.request,
+            Request::Create {
+                user_active: false,
+                ..
+            }
+        ));
+
+        let mut active = sample_create();
+        active["id"] = serde_json::json!(12);
+        active["userActive"] = serde_json::json!(true);
+        let active: Envelope = serde_json::from_value(active).unwrap();
+        assert!(matches!(
+            active.request,
+            Request::Create {
+                user_active: true,
+                ..
+            }
+        ));
+
+        let mut omitted = sample_create();
+        omitted["id"] = serde_json::json!(13);
+        let omitted: Envelope = serde_json::from_value(omitted).unwrap();
+        assert!(matches!(
+            omitted.request,
+            Request::Create {
+                user_active: true,
+                ..
+            }
+        ));
     }
 }

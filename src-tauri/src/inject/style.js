@@ -44,182 +44,10 @@
       `,
       },
       {
-        hosts: ["x.com", "twitter.com"],
-        content: `
-        #react-root [data-testid="placementTracking"] article,
-        #react-root a[href*="quick_promote_web"] {
-          display: none !important;
-        }
-
-        #react-root [data-testid="GrokDrawer"],
-        #react-root [data-testid="chat-drawer-root"] {
-          visibility: hidden !important;
-        }
-
-        #react-root [data-testid="primaryColumn"] > div > div {
-          position: relative !important;
-        }
-
-        #react-root [data-testid="sidebarColumn"] {
-          visibility: hidden !important;
-          width: 0 !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          z-index: 1 !important;
-        }
-
-        /* Keep Grok quote cards inside the column, including long author names. */
-        #react-root [data-testid="primaryColumn"] [aria-label="Grok"]
-          div:has(> div > div[role="link"]) {
-          max-width: 100% !important;
-        }
-
-        @media only screen and (min-width: 1000px) {
-          #react-root main[role="main"] {
-            align-items: center !important;
-            overflow-x: clip !important;
-          }
-
-          #react-root [data-testid="primaryColumn"] {
-            width: 700px !important;
-            max-width: 700px !important;
-            margin: 0 auto !important;
-          }
-          #react-root [data-testid="primaryColumn"] > div > div:last-child,
-          #react-root [data-testid="primaryColumn"] > div > div:last-child div {
-            max-width: unset !important;
-          }
-
-          #react-root div[aria-label][role="group"][id^="id__"] {
-            margin-right: 81px !important;
-          }
-
-          #react-root header[role="banner"] {
-            position: fixed !important;
-            left: 0 !important;
-          }
-
-          #react-root header[role="banner"] > div > div > div {
-            justify-content: center !important;
-            padding-top: 0;
-            overflow-x: hidden;
-          }
-
-          #react-root form[role="search"] > div:nth-child(1) > div {
-            background-color: transparent !important;
-          }
-
-          #react-root h1[role="heading"] {
-            padding-top: 4px !important;
-          }
-
-          #react-root header[role="banner"] nav[role="navigation"]:hover > * > div {
-            backdrop-filter: blur(12px) !important;
-          }
-          #react-root header[role="banner"] nav[role="navigation"] > a {
-            position: relative;
-          }
-
-          #react-root header[role="banner"] nav[role="navigation"] > a::before {
-            content: "";
-            position: absolute;
-            top: 0px;
-            right: -40px;
-            bottom: 0px;
-            left: 0px;
-          }
-          #react-root [data-testid="SideNav_AccountSwitcher_Button"] {
-            bottom: 18px !important;
-            left: 1px !important;
-          }
-
-          #react-root [data-testid="SideNav_NewTweet_Button"] {
-            display: none;
-          }
-        }
-
-        @media only screen and (min-width: 1000px) and (max-width: 1264px) {
-          #react-root [data-testid="sidebarColumn"] form[role="search"] {
-            visibility: visible !important;
-            position: fixed !important;
-            top: 12px !important;
-            right: 16px !important;
-            left: auto !important;
-            width: 182px !important;
-          }
-
-          #react-root [data-testid="sidebarColumn"] form[role="search"] input[data-testid="SearchBox_Search_Input"] {
-            width: 100% !important;
-          }
-
-          #react-root [data-testid="sidebarColumn"] form[role="search"]:focus-within {
-            width: 280px !important;
-            backdrop-filter: blur(12px) !important;
-          }
-        }
-
-        @media only screen and (min-width: 1265px) {
-          #react-root [data-testid="sidebarColumn"] form[role="search"] {
-            visibility: visible !important;
-            position: fixed !important;
-            top: 12px !important;
-            right: 16px !important;
-            left: auto !important;
-            width: 182px !important;
-          }
-
-          #react-root [data-testid="sidebarColumn"] form[role="search"] input[data-testid="SearchBox_Search_Input"] {
-            width: 100% !important;
-          }
-
-          #react-root [data-testid="sidebarColumn"] form[role="search"]:focus-within {
-            width: 374px !important;
-            backdrop-filter: blur(12px) !important;
-          }
-
-          #react-root div[style*="left: -12px"] {
-            left: unset !important;
-          }
-
-          #react-root div[style="left: -8px; width: 306px;"] {
-            left: unset !important;
-            width: 374px !important;
-          }
-
-          #react-root .searchFilters {
-            visibility: visible !important;
-            position: fixed;
-            top: 12px;
-            right: 16px;
-            width: 240px;
-          }
-          #react-root .searchFilters > div > div:first-child {
-            display: none;
-          }
-        }
-      `,
-      },
-      {
         hosts: ["grok.com"],
         immersive: `
-        .flex.w-full.h-full.overflow-hidden{
-          padding-top:20px;
-        }
-
         #grok-app-root [data-sidebar="sidebar"] {
           padding-top: 24px;
-        }
-      `,
-      },
-      {
-        hosts: ["chat.deepseek.com"],
-        immersive: `
-        body:not(.rtl) ._5a20a69 {
-          margin-left: 84px;
-        }
-
-        .b8812f16 {
-          padding-top: 16px;
         }
       `,
       },
@@ -250,11 +78,6 @@
       },
       {
         hosts: ["youtube.com"],
-        content: `
-        #masthead-ad {
-          display: none !important;
-        }
-      `,
         immersive: `
         #layout > ytmusic-nav-bar{
           padding-top: 20px;
@@ -271,25 +94,6 @@
       },
       {
         hosts: ["xiaohongshu.com"],
-        content: `
-        #app > header > div > div.menu,
-        #app > div.layout > div.main-container > div.side-bar > li.divider {
-          display: none !important;
-        }
-
-        #app > header .right .avatar.logged-in{
-          opacity: 0;
-          transition: opacity 0.3s;
-        }
-
-        #app > header .right .avatar.logged-in:hover{
-          opacity: 1;
-        }
-
-        #global > div.header-container.showSearchBoxOrHeaderFixed > header > div.right > div > div.dropdown-nav{
-          display: none;
-        }
-      `,
         immersive: `
         #app > div.layout > div.header-container.showSearchBoxOrHeaderFixed > header > a {
           padding-top:10px;
@@ -301,30 +105,6 @@
 
         #global > div.header-container > .mask-paper {
           padding-top: 20px;
-        }
-      `,
-      },
-      {
-        hosts: ["v.flomoapp.com"],
-        content: `
-        #page #footer-wrapper {
-          display: none !important;
-        }
-      `,
-      },
-      {
-        hosts: ["qwerty.kaiyi.cool"],
-        content: `
-        #root > main > footer.justify-center.ease-in {
-          visibility: hidden !important;
-        }
-      `,
-      },
-      {
-        hosts: ["lizhi.dengdengju.com", "lizhi.turkyden.com"],
-        content: `
-        #root > div > div.fixed.top-0.left-0.w-64.h-screen.p-10.pb-0.flex.flex-col.justify-between > div > div.space-y-4 > a:nth-child(3) {
-          display: none !important;
         }
       `,
       },

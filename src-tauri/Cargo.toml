@@ -41,7 +41,6 @@ tauri = { version = "2.12.7", features = [
 tauri-plugin-window-state = "2.5.0"
 tauri-plugin-http = { version = "2.9.0", features = ["socks"] }
 tauri-plugin-global-shortcut = { version = "2.4.1" }
-tauri-plugin-shell = { version = "2.6.0" }
 tauri-plugin-opener = { version = "2.7.3" }
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-notification = "2.8.1"

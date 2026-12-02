@@ -4,7 +4,6 @@ import fsExtra from 'fs-extra';
 import combineFiles from '@/utils/combine';
 import logger from '@/options/logger';
 import {
-  generateSafeFilename,
   generateIdentifierSafeName,
   getSafeAppName,
   generateLinuxPackageName,
@@ -615,7 +614,6 @@ export async function mergeConfig(
     identifier,
     name = 'pake-app',
     installerLanguage,
-    wasm,
     camera,
     microphone,
   } = options;

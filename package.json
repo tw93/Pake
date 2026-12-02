@@ -58,7 +58,6 @@
   "exports": "./dist/cli.js",
   "license": "GPL-3.0-or-later",
   "dependencies": {
-    "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/cli": "^2.12.6",
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
