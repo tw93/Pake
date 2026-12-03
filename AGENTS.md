@@ -79,7 +79,10 @@ Oracles per row live under `tests/unit/` (for example `event-link-guard.test.js`
 
 Claude Code loads each `.claude/rules/*.md` when a file matching its `paths:` is read. On another runtime, read the matching file before working there. These stay out of `src-tauri/` because that folder ships in the npm package.
 
-- `.claude/rules/tauri-runtime.md`: native IPC, windows, auth, downloads, WebKit, notifications, shortcuts.
+- `.claude/rules/tauri-runtime.md`: native IPC, capabilities, `runtime-template`, `local_site`, downloads, notifications, Linux/Wayland WebKit, ad blocking, panic profile.
+- `.claude/rules/tauri-popups-auth.md`: sign-in popups, `window.close()`, Basic Auth, `target="_blank"` link routing, subframes.
+- `.claude/rules/tauri-macos-native.md`: macOS passkeys, JS alert/confirm/prompt dialogs, title-bar navigation buttons, transparent title bar, WebContent crash recovery.
+- `.claude/rules/tauri-windows-inject.md`: window lifecycle/options, tray/multi-window, Windows icons and password autosave, injected CSS/bridge/clipboard/find/fullscreen/shortcuts.
 - `.claude/rules/cli.md`: CLI surface, `--json`, build workspaces, caches.
 - `.claude/rules/ci.md`: workflows, and which green CI steps are not evidence.
 - `.claude/rules/release.md`: read before any release, version bump or tag.
