@@ -62,12 +62,135 @@ pub(crate) fn cancel_startup_reveal(revealed: &AtomicBool) {
     revealed.store(true, Ordering::Release);
 }
 
-fn reveal_startup_window(window: WebviewWindow, init_fullscreen: bool, revealed: &Arc<AtomicBool>) {
+fn should_auto_hide_popover(
+    is_popover: bool,
+    is_main_window: bool,
+    is_pinned: bool,
+    has_visible_auxiliary_window: bool,
+    has_modal_or_sheet: bool,
+) -> bool {
+    is_popover
+        && is_main_window
+        && !is_pinned
+        && !has_visible_auxiliary_window
+        && !has_modal_or_sheet
+}
+
+#[cfg(target_os = "macos")]
+fn window_has_modal_or_sheet(window: &tauri::Window) -> bool {
+    let Ok(ns_window_ptr) = window.ns_window() else {
+        return false;
+    };
+    if ns_window_ptr.is_null() {
+        return false;
+    }
+    unsafe {
+        let ns_window = &*(ns_window_ptr as *const objc2_app_kit::NSWindow);
+        if ns_window.attachedSheet().is_some() {
+            return true;
+        }
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+            if app.modalWindow().is_some() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// On Windows the page's own dialogs are separate windows: the file picker,
+/// `alert`/`confirm`/`prompt`, Basic auth and print. A modal one disables the
+/// main window; any of them is owned by it, so its root owner is the main window.
+#[cfg(target_os = "windows")]
+fn window_has_modal_or_sheet(window: &tauri::Window) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetAncestor, GetForegroundWindow, GA_ROOTOWNER,
+    };
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let hwnd = hwnd.0 as HWND;
+    unsafe {
+        if IsWindowEnabled(hwnd) == 0 {
+            return true;
+        }
+        let foreground = GetForegroundWindow();
+        !foreground.is_null() && foreground != hwnd && GetAncestor(foreground, GA_ROOTOWNER) == hwnd
+    }
+}
+
+/// Counts the popover's focus changes on Windows, so a blur check that wakes
+/// after a newer focus change does nothing.
+#[cfg(target_os = "windows")]
+static POPOVER_FOCUS_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the foreground window is the popover itself. tao's `is_focused` reads
+/// false while the WebView2 child holds the keyboard, so it cannot tell a popover
+/// in use from one that lost the focus.
+#[cfg(target_os = "windows")]
+fn popover_holds_foreground(window: &tauri::Window) -> bool {
+    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    unsafe { std::ptr::eq(GetForegroundWindow(), hwnd.0 as HWND) }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn window_has_modal_or_sheet(_window: &tauri::Window) -> bool {
+    false
+}
+
+/// Hides a popover that lost focus, unless it is pinned, one of its own windows
+/// is up, or a dialog of its own took the focus.
+fn auto_hide_popover(
+    window: &tauri::Window,
+    hidden_at: &std::sync::Mutex<Option<std::time::Instant>>,
+    revealed: &AtomicBool,
+) {
+    if !window.is_visible().unwrap_or(false) {
+        return;
+    }
+    let is_pinned = window.is_always_on_top().unwrap_or(false);
+    let has_visible_auxiliary_window = window
+        .app_handle()
+        .webview_windows()
+        .values()
+        .any(|w| w.label() != "pake" && w.is_visible().unwrap_or(false));
+    let has_modal_or_sheet = window_has_modal_or_sheet(window);
+    if should_auto_hide_popover(
+        true,
+        window.label() == "pake",
+        is_pinned,
+        has_visible_auxiliary_window,
+        has_modal_or_sheet,
+    ) {
+        if let Ok(mut guard) = hidden_at.lock() {
+            *guard = Some(std::time::Instant::now());
+        }
+        cancel_startup_reveal(revealed);
+        app::window::hide_all_app_windows(window.app_handle());
+    }
+}
+
+fn reveal_startup_window(
+    window: WebviewWindow,
+    init_fullscreen: bool,
+    is_popover: bool,
+    revealed: &Arc<AtomicBool>,
+) {
     if !claim_startup_reveal(revealed) {
         return;
     }
 
     tauri::async_runtime::spawn(async move {
+        if is_popover {
+            app::setup::prepare_popover_show(window.app_handle());
+        }
         let _ = window.show();
         reapply_window_icon(&window);
 
@@ -329,19 +452,26 @@ pub fn run_app() {
         app::recovery::on_web_process_terminated(webview);
     });
 
+    let is_popover = pake_config.is_popover();
     let show_system_tray = pake_config.show_system_tray();
-    let hide_on_close = pake_config.windows[0].hide_on_close;
+    let hide_on_close = pake_config.windows[0].hide_on_close || is_popover;
     let remember_url = pake_config.windows[0].remembers_last_url();
     let activation_shortcut = pake_config.windows[0].activation_shortcut.clone();
-    let init_fullscreen = pake_config.windows[0].fullscreen;
+    let init_fullscreen = pake_config.windows[0].fullscreen && !is_popover;
     let start_to_tray = pake_config.windows[0].start_to_tray && show_system_tray; // Only valid when tray is enabled
     let multi_instance = pake_config.multi_instance;
-    let multi_window = pake_config.multi_window;
+    let multi_window = pake_config.multi_window && !is_popover;
     let _enable_find = pake_config.windows[0].enable_find;
     let startup_window_revealed = Arc::new(AtomicBool::new(false));
+    let popover_blur_hidden_at: Arc<std::sync::Mutex<Option<std::time::Instant>>> =
+        Arc::new(std::sync::Mutex::new(None));
 
     let window_state_plugin = WindowStatePlugin::default()
-        .with_state_flags(if init_fullscreen {
+        .with_state_flags(if is_popover {
+            // Persist user-resized popover dimensions while never overriding
+            // tray anchoring or restoring maximized/fullscreen state.
+            StateFlags::SIZE
+        } else if init_fullscreen {
             StateFlags::FULLSCREEN
         } else {
             // Prevent flickering on the first open.
@@ -378,6 +508,9 @@ pub fn run_app() {
                     open_additional_window_safe(app);
                 } else if let Some(window) = app.get_webview_window("pake") {
                     cancel_startup_reveal(&instance_revealed);
+                    if is_popover && !app::window::popover_visible(app) {
+                        app::setup::prepare_popover_show(app);
+                    }
                     let _ = window.unminimize();
                     let _ = window.show();
                     reapply_window_icon(&window);
@@ -412,7 +545,7 @@ pub fn run_app() {
                     return;
                 }
                 if let Some(window) = webview.app_handle().get_webview_window("pake") {
-                    reveal_startup_window(window, init_fullscreen, &page_load_revealed);
+                    reveal_startup_window(window, init_fullscreen, is_popover, &page_load_revealed);
                 }
                 return;
             }
@@ -429,6 +562,8 @@ pub fn run_app() {
 
     // Clone before setup moves the Arc into tray / shortcut / fallback handlers.
     let close_revealed = startup_window_revealed.clone();
+    let blur_revealed = startup_window_revealed.clone();
+    let window_blur_hidden_at = popover_blur_hidden_at.clone();
     #[cfg(target_os = "macos")]
     let reopen_revealed = startup_window_revealed.clone();
 
@@ -515,12 +650,15 @@ pub fn run_app() {
                 init_fullscreen,
                 multi_window,
                 startup_window_revealed.clone(),
-                cfg!(target_os = "macos") && pake_config.hides_dock_icon(),
+                cfg!(target_os = "macos") && pake_config.hides_dock_icon() || is_popover,
+                is_popover,
+                popover_blur_hidden_at,
             )?;
             set_global_shortcut(
                 app.app_handle(),
                 activation_shortcut,
                 init_fullscreen,
+                is_popover,
                 startup_window_revealed.clone(),
             )?;
 
@@ -534,7 +672,12 @@ pub fn run_app() {
                         STARTUP_WINDOW_FALLBACK_DELAY,
                     ))
                     .await;
-                    reveal_startup_window(window_clone, init_fullscreen, &startup_window_revealed);
+                    reveal_startup_window(
+                        window_clone,
+                        init_fullscreen,
+                        is_popover,
+                        &startup_window_revealed,
+                    );
                 });
             } else {
                 // Tray/shortcut already hold clones that cancel user-driven toggles.
@@ -548,9 +691,42 @@ pub fn run_app() {
                 if _window.label() == "pake" {
                     app::invoke::resync_title_unread_badge(_window.app_handle());
                 }
+                // Explorer gives a hidden window its taskbar button back when it
+                // shows again, so a popover takes it off on every show.
+                #[cfg(target_os = "windows")]
+                if is_popover && _window.label() == "pake" {
+                    POPOVER_FOCUS_SEQ.fetch_add(1, Ordering::AcqRel);
+                    let _ = _window.set_skip_taskbar(true);
+                }
                 #[cfg(target_os = "macos")]
                 if let Some(webview) = _window.app_handle().get_webview_window(_window.label()) {
                     app::menu::sync_always_on_top_check(&webview);
+                }
+            }
+            if let tauri::WindowEvent::Focused(false) = _event {
+                if is_popover && _window.label() == "pake" {
+                    // Windows: a dialog the page opens takes the focus before it is
+                    // the foreground window, so look again a moment later.
+                    #[cfg(target_os = "windows")]
+                    {
+                        let window = _window.clone();
+                        let hidden_at = window_blur_hidden_at.clone();
+                        let revealed = blur_revealed.clone();
+                        let blur = POPOVER_FOCUS_SEQ.fetch_add(1, Ordering::AcqRel) + 1;
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                            // A later focus change (the popover shown or focused
+                            // again) supersedes this blur.
+                            if POPOVER_FOCUS_SEQ.load(Ordering::Acquire) != blur {
+                                return;
+                            }
+                            if !popover_holds_foreground(&window) {
+                                auto_hide_popover(&window, &hidden_at, &revealed);
+                            }
+                        });
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    auto_hide_popover(_window, &window_blur_hidden_at, &blur_revealed);
                 }
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = _event {
@@ -578,10 +754,19 @@ pub fn run_app() {
                                 let _ = window.set_focus();
                             }
                         }
-                        // On macOS, directly hide without minimize to avoid duplicate Dock icons
+                        // On macOS or in popover mode, hide directly without minimize:
+                        // a popover has no taskbar button and should vanish cleanly
+                        // without a minimize animation or leaving is_minimized() set.
                         #[cfg(not(target_os = "macos"))]
-                        let _ = window.minimize();
+                        if !is_popover {
+                            let _ = window.minimize();
+                        }
                         let _ = window.hide();
+                        // Cmd+W on a popover hands the keyboard back, as its icon does.
+                        #[cfg(target_os = "macos")]
+                        if is_popover {
+                            let _ = window.app_handle().hide();
+                        }
                     });
                     api.prevent_close();
                 }
@@ -608,6 +793,9 @@ pub fn run_app() {
                 if !has_visible_windows {
                     if let Some(window) = _app.get_webview_window("pake") {
                         cancel_startup_reveal(&reopen_revealed);
+                        if is_popover {
+                            app::setup::prepare_popover_show(_app);
+                        }
                         let _ = window.show();
                         reapply_window_icon(&window);
                         #[cfg(target_os = "macos")]
@@ -665,6 +853,21 @@ mod tests {
         let revealed = AtomicBool::new(false);
         cancel_startup_reveal(&revealed);
         assert!(!claim_startup_reveal(&revealed));
+    }
+
+    #[test]
+    fn popover_auto_hides_on_blur_unless_pinned_or_guarded_by_child_dialog_or_popup() {
+        assert!(should_auto_hide_popover(true, true, false, false, false));
+        // Non-popover windows never auto-hide on blur.
+        assert!(!should_auto_hide_popover(false, true, false, false, false));
+        // Secondary or popup windows never trigger popover auto-hide.
+        assert!(!should_auto_hide_popover(true, false, false, false, false));
+        // Pinning via Always on Top keeps the popover open across focus changes.
+        assert!(!should_auto_hide_popover(true, true, true, false, false));
+        // OAuth sign-in popups and extension settings windows keep the popover open.
+        assert!(!should_auto_hide_popover(true, true, false, true, false));
+        // Attached sheets and modal dialogs (alert/confirm/prompt, passkey, file panel) keep it open.
+        assert!(!should_auto_hide_popover(true, true, false, false, true));
     }
 
     #[test]
