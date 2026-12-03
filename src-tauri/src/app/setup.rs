@@ -206,7 +206,7 @@ fn menu_bar_popover_position(
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-fn clamp_to_work_area(
+pub(crate) fn clamp_to_work_area(
     raw: (f64, f64),
     win_size: (f64, f64),
     work_pos: (f64, f64),
