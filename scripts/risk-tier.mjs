@@ -14,6 +14,8 @@
 //
 // --self-check exits 1 when a tier pattern matches no tracked file: a rename
 // would otherwise drop that file to the default tier without anyone noticing.
+// It also fails when a `paths:` glob in a `.claude/rules/*.md` file matches no
+// tracked file, since that rule would then never load.
 // tests/unit/risk-tier.test.ts runs it.
 
 import { spawnSync } from "node:child_process";
@@ -65,6 +67,7 @@ export const TIERS = [
       ".github/actions/*",
       "tests/index.js",
       "scripts/check-incidents.mjs",
+      "scripts/check-source-bans.mjs",
       "scripts/risk-tier.mjs",
     ],
   },
@@ -155,6 +158,77 @@ export function deadPatterns(
   );
 }
 
+// The `paths:` globs of every `.claude/rules/*.md` file, as Claude Code reads
+// them: `**` spans directories, `*` and `?` stay inside one path segment.
+export function ruleGlobs(dir = path.join(ROOT, ".claude", "rules")) {
+  let names;
+  try {
+    names = fs.readdirSync(dir).filter((name) => name.endsWith(".md"));
+  } catch {
+    return [];
+  }
+  return names.sort().flatMap((name) => {
+    const front = /^---\n([\s\S]*?)\n---/.exec(
+      fs.readFileSync(path.join(dir, name), "utf8"),
+    );
+    if (!front) return [];
+    return [...front[1].matchAll(/^\s+-\s+["']?([^"'\n]+?)["']?\s*$/gm)].map(
+      (match) => ({ rule: name, glob: match[1] }),
+    );
+  });
+}
+
+// `{a,b}` alternatives, expanded before matching (nested braces included).
+export function expandBraces(glob) {
+  const open = glob.indexOf("{");
+  if (open === -1) return [glob];
+  let depth = 0;
+  let start = open + 1;
+  const options = [];
+  for (let i = open; i < glob.length; i++) {
+    if (glob[i] === "{") depth++;
+    else if (glob[i] === "}" && --depth === 0) {
+      options.push(glob.slice(start, i));
+      const rest = glob.slice(i + 1);
+      return options.flatMap((option) =>
+        expandBraces(glob.slice(0, open) + option + rest),
+      );
+    } else if (glob[i] === "," && depth === 1) {
+      options.push(glob.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return [glob];
+}
+
+export function globMatches(file, glob) {
+  const globs = expandBraces(glob);
+  if (globs.length > 1 || globs[0] !== glob) {
+    return globs.some((one) => globMatches(file, one));
+  }
+  let source = "";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === "*" && glob[i + 1] === "*") {
+      const slash = glob[i + 2] === "/";
+      source += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (ch === "*") source += "[^/]*";
+    else if (ch === "?") source += "[^/]";
+    else source += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${source}$`).test(file);
+}
+
+export function deadRuleGlobs(
+  tracked = git("ls-files", "--cached", "--others", "--exclude-standard"),
+  globs = ruleGlobs(),
+) {
+  return globs
+    .filter(({ glob }) => !tracked.some((file) => globMatches(file, glob)))
+    .map(({ rule, glob }) => `.claude/rules/${rule}: ${glob}`);
+}
+
 // Circuit breaker: once users met BREAKER_ROWS defects within BREAKER_DAYS (docs/incidents.md, by Reported
 // date), every change that reaches a tier also needs the full gate, and the layers those defects slipped past are
 // named so they are tightened first. It clears on its own as the rows age out; a future date is never counted.
@@ -230,7 +304,7 @@ if (
 ) {
   const args = process.argv.slice(2);
   if (args.length === 1 && args[0] === "--self-check") {
-    const dead = deadPatterns();
+    const dead = [...deadPatterns(), ...deadRuleGlobs()];
     for (const row of dead) console.log(`${row} matches no tracked file`);
     process.exit(dead.length ? 1 : 0);
   }

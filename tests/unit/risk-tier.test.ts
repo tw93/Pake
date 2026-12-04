@@ -6,6 +6,9 @@ import {
   TIERS,
   tiersFor,
   deadPatterns,
+  deadRuleGlobs,
+  expandBraces,
+  globMatches,
   matches,
   recentIncidents,
   breakerLine,
@@ -19,6 +22,28 @@ const names = (paths: string[]) => tiersFor(paths).map((tier) => tier.name);
 describe('risk tiers', () => {
   it('matches every tier pattern against a tracked file', () => {
     expect(deadPatterns()).toEqual([]);
+  });
+
+  it('matches every rule paths glob against a tracked file', () => {
+    expect(deadRuleGlobs()).toEqual([]);
+  });
+
+  it('reports a rule glob that a rename left behind', () => {
+    expect(
+      deadRuleGlobs(['README.md'], [{ rule: 'x.md', glob: 'gone/**' }]),
+    ).toEqual(['.claude/rules/x.md: gone/**']);
+    expect(globMatches('src-tauri/src/app/menu.rs', 'src-tauri/**')).toBe(true);
+    expect(globMatches('README_CN.md', 'README*.md')).toBe(true);
+    expect(globMatches('docs/README.md', 'README*.md')).toBe(false);
+    expect(globMatches('src/a.rs', 'src/*.{rs,toml}')).toBe(true);
+    expect(globMatches('src/a.toml', 'src/*.{rs,toml}')).toBe(true);
+    expect(globMatches('src/a.js', 'src/*.{rs,toml}')).toBe(false);
+    expect(globMatches('src/{a,b}.rs', 'src/{a,b}.rs')).toBe(false);
+  });
+
+  it('expands nested brace alternatives', () => {
+    expect(expandBraces('a.{x,{y,z}}')).toEqual(['a.x', 'a.y', 'a.z']);
+    expect(expandBraces('plain')).toEqual(['plain']);
   });
 
   it('reports a pattern that a rename left behind', () => {

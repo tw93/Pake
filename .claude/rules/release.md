@@ -19,7 +19,7 @@ Four files must be updated in sync for every release:
 | `src-tauri/Cargo.lock`      | `version` for package `pake` |
 | `src-tauri/tauri.conf.json` | `"version"`                  |
 
-A version bump must also rebuild and commit `dist/cli.js` (it embeds the package version); see Troubleshooting.
+A version bump must also rebuild and commit `dist/cli.js` (it embeds the package version); see AGENTS.md Working Principles.
 
 Tag format: `V<major.minor.patch>` with uppercase `V` (e.g. `V3.13.1`). Current version: check `package.json`.
 

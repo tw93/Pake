@@ -12,7 +12,7 @@ allowed-tools:
 
 # Release Skill
 
-Use this skill when preparing or executing a Pake release. Shared facts live in `.claude/rules/release.md` and are not repeated here: the four version files and tag format (Version Management), CI jobs, Trusted Publishing, surface separation, and the contributors bot (Release Workflow), and issue closeout (Issue Closeout After a Fix).
+Use this skill when preparing or executing a Pake release. Shared facts live in `.claude/rules/release.md` and are not repeated here: the four version files and tag format, CI jobs, Trusted Publishing, surface separation, and the contributors bot. Issue closeout lives in AGENTS.md (Issue Closeout After a Fix).
 
 ## Pre-Release
 

@@ -17,6 +17,12 @@
 `gallery/` holds site recipes for the Pake apps' gallery, `schema/pake.schema.json` the `--config` schema, `plugins/` the Claude Code and Codex plugin source, and `llms.txt` the agent-facing contract.
 `default_app_list.json` lists the popular apps for release builds; `docs/` has `cli-usage.md`, `advanced-usage.md` and `faq.md`.
 
+**Key configuration files**:
+
+- `src-tauri/pake.json` - default app configuration (CLI options are merged into it at build time).
+- `src-tauri/tauri.conf.json` - shared Tauri settings.
+- `src-tauri/tauri.{macos,windows,linux}.conf.json` - per-platform overrides.
+
 ## Development Commands
 
 | Command                                    | Purpose                                                                 |
@@ -36,11 +42,11 @@
 
 ## Code Conventions
 
-- No Chinese comments in any source (Rust / TypeScript / any file). Comments and identifiers in English; follow the existing language of surrounding prose.
+- No Chinese comments in any source (Rust / TypeScript / any file). Comments and identifiers in English; follow the existing language of surrounding prose. Gate: `scripts/check-source-bans.mjs` (run by `npx vitest run`).
 
 ## Working Principles
 
-- Generated areas (`dist/`, `node_modules/`, `src-tauri/target/`, `.app/`, `src-tauri/icons/`, `src-tauri/png/`) are not source. Exception: `dist/cli.js` is the shipped CLI build artifact (see `package.json` `files`); rebuild it via `pnpm run cli:build` and commit the regenerated file alongside the source change. Two things trigger a rebuild, not one: any change under `bin/`, and **any** change to `package.json`. Rollup inlines the whole manifest, so a dependency bump, a `pnpm.overrides` edit, an `engines` change, or a reworded `description` all leave `dist/cli.js` stale with no `bin/` diff to hint at it. Dependency-only PRs are the usual place this is missed.
+- Generated areas (`dist/`, `node_modules/`, `src-tauri/target/`, `.app/`, `src-tauri/icons/`, `src-tauri/png/`) are not source. Exception: `dist/cli.js` is the shipped CLI build artifact (see `package.json` `files`); rebuild it via `pnpm run cli:build` and commit the regenerated file alongside the source change. Two things trigger a rebuild, not one: any change under `bin/`, and **any** change to `package.json`. Rollup inlines the whole manifest, so a dependency bump, a `pnpm.overrides` edit, an `engines` change, or a reworded `description` all leave `dist/cli.js` stale with no `bin/` diff to hint at it. Dependency-only PRs are the usual place this is missed. Note `dist/` is gitignored while `dist/cli.js` is tracked, so stage it with `git add -f dist/cli.js`. `quality-and-test.yml` catches this on Linux by failing when `git diff -- dist/` is non-empty after a rebuild, so an unrebuilt artifact fails CI rather than shipping quietly.
 - Release status, issue closeout, npm delivery, and GitHub assets are separate truth surfaces. Verify each one live (source commit/tag, workflow run, npm registry, GitHub Release/assets, issue state); never let one passing surface imply another.
 
 ## Review Hard Stops
@@ -48,28 +54,14 @@
 Beyond the rebuild, version-sync, surface, CLI-flag, WebKit, and popup-routing invariants in this file and `.claude/rules/`, a review blocks on:
 
 - npm release workflow changes that drop Trusted Publishing: `.github/workflows/npm-publish.yml`, `id-token: write`, canonical `git+https://github.com/tw93/Pake.git`, and `scripts/check-release-version.mjs` must survive.
-- A new helper in `bin/utils/` or `bin/helpers/` without a matching `tests/unit/<basename>.test.ts`.
+- A new helper in `bin/utils/` or `bin/helpers/` without a matching `tests/unit/<basename>.test.ts` (gate: `scripts/check-source-bans.mjs`, which accepts `tests/unit/<basename>.test.ts`, `<basename>-*.test.ts` or `<basename>.*.test.ts`).
 - A binary parser without a round-trip test.
 
 ## Hotspot Map
 
-For proactive latent-bug sweeps, pick one row and go deep; do not invent a whole-repo scope. The third column is **historical failure modes / regression risks**, not a claim that the tree is broken today. Prefer the matching risk areas in `.claude/rules/` invariant when judging a change.
+For a proactive latent-bug sweep, read `.claude/references/hotspots.md` first: pick one row of its table and go deep, do not invent a whole-repo scope.
 
-| Hotspot                    | Paths                                  | Regression risk if reintroduced                                                            |
-| -------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Link / download heuristics | `src-tauri/src/inject/event.js`        | SPA routes or Cmd/Ctrl+click treated as downloads; path roots too broad                    |
-| Download success semantics | `invoke.rs`, `window.rs` `on_download` | Non-2xx toasted as success; toast/IPC hardcoded to `"pake"`; request drops session cookies |
-| Menu / focused window      | `menu.rs`                              | Commands hit the main window, not the focused one; eval dead on error pages                |
-| Startup visibility         | `lib.rs`, `setup.rs`                   | Blank shell, `about:blank` false ready, user hide racing fallback reveal                   |
-| Auth / popup               | `auth.js`, `event.js`                  | Sign-in popup loses its opener or stays open, abort on its close, SSO in system browser    |
-| Clipboard                  | `event.js`                             | keydown steals native paste; double-paste fallback                                         |
-| Multi-window / icon        | `window.rs`, `setup.rs`                | Missing `reapply_window_icon` on show; secondary window toast/target; Cmd+N blank flash    |
-| Platform capability        | `auth.rs`, proxy, WebKit flags         | Flag name present, platform no-op                                                          |
-| CLI / config contract      | `bin/`, `schema/`                      | Config smuggles out-of-range values CLI rejects                                            |
-
-Oracles per row live under `tests/unit/` (for example `event-link-guard.test.js`, `download-http-status.test.ts`, `menu-focused-window.test.ts`, `startup-window-reveal.test.ts`, `window-icon-reapply.test.ts`); Linux WebKit flag decisions are covered by the `dmabuf_renderer_*` and `legacy_x11_*` `cargo test` cases in `src-tauri/src/lib.rs`.
-
-## risk areas in `.claude/rules/`
+## Current Risk Areas
 
 - Release state can be split. npm Trusted Publishing can succeed before the popular-app release workflow finishes, and GitHub Release assets can exist while a workflow run still shows queued or in progress. Report each surface explicitly.
 - Local app builds and test runs mutate tracked files as build state: `src-tauri/pake.json`, `src-tauri/tauri.conf.json`, `src-tauri/tauri.macos.conf.json`, and regenerated icons under `src-tauri/png/` and `src-tauri/icons/`. Record `git status --short` for these paths before running the command. Afterwards, restore only paths that were clean in that baseline and whose new diff is provably generated by this run. If a path was already dirty or ownership is ambiguous, leave it untouched and rerun verification in an isolated worktree; never let a feature or release commit absorb this churn.
@@ -86,6 +78,7 @@ Claude Code loads each `.claude/rules/*.md` when a file matching its `paths:` is
 - `.claude/rules/cli.md`: CLI surface, `--json`, build workspaces, caches.
 - `.claude/rules/ci.md`: workflows, and which green CI steps are not evidence.
 - `.claude/rules/release.md`: read before any release, version bump or tag.
+- `.claude/rules/docs.md`: READMEs, `docs/`, `default_app_list.json` and `gallery/`: README parameter scope, the popular-packages showcase, app list curation, no WeChat. Also read it when replying to a request to add or remove an app or to package WeChat.
 
 ## Platform-Specific Development
 
@@ -95,7 +88,7 @@ Claude Code loads each `.claude/rules/*.md` when a file matching its `paths:` is
 - Runtime depends on `libwebkit2gtk` and its companion libraries.
 - Icons: `.png`.
 - WebKit compositing is platform-sensitive on Wayland; see `.claude/rules/tauri-runtime.md` before changing defaults.
-- Maintainer agents verify Linux-only behavior (GNU tools, `cargo test` on Linux cfg paths, `.deb`/AppImage builds, Linux issue repros) on a real Debian x86_64 machine through the private `linux-devbox` skill rather than reasoning from macOS. Contributors without it use any Ubuntu 24.04 machine, matching CI.
+- Maintainer agents verify Linux-only behavior (GNU tools, `cargo test` on Linux cfg paths, `.deb`/AppImage builds, Linux issue repros) on a real Debian x86_64 machine rather than reasoning from macOS. Contributors without one use any Ubuntu 24.04 machine, matching CI.
 
 ## Release Workflow (CI)
 
@@ -110,7 +103,7 @@ Pake uses official npm and Rust sources by default. CN mirrors are explicit opt-
 
 ## Issue Closeout After a Fix
 
-Default loop for a fixed user-reported CLI bug: ship the fix as an npm patch release first, then reply to the reporter with the concrete upgrade command (`npm install -g pake-cli@latest`, or `pake-cli@X.Y.Z` when `latest` may point elsewhere), then close the issue noting it can be reopened if the problem persists. Do not reply "fixed" pointing at an unreleased commit; the npm registry must return the fix version first. The publish itself follows the authorization rule in Release Workflow above.
+Default loop for a fixed user-reported CLI bug: ship the fix as an npm patch release first, then reply to the reporter with the concrete upgrade command (`npm install -g pake-cli@latest`, or `pake-cli@X.Y.Z` when `latest` may point elsewhere), then close the issue noting it can be reopened if the problem persists. Do not reply "fixed" pointing at an unreleased commit; the npm registry must return the fix version first. The publish itself follows the authorization rule in `.claude/rules/release.md` (each publish, tag, or issue-close action needs maintainer authorization in the current turn).
 
 Keep `closes #N` / `fixes #N` out of commit messages for user-reported bugs. GitHub closes the issue the moment the commit reaches `main`, which is before npm has the fix, so the reporter sees a silent closure while still unable to get it. Reference the issue as a bare `#N` and close it by hand after the registry returns the fix version.
 
@@ -145,17 +138,4 @@ This file is already in `.gitignore`.
 
 ### `dist/cli.js` out of sync with its sources
 
-Symptom: tests or release builds use stale CLI behavior after a `bin/` or `package.json` edit. Fix with `pnpm run cli:build` and commit the regenerated `dist/cli.js`. Note `dist/` is gitignored while `dist/cli.js` is tracked, so stage it with `git add -f dist/cli.js`. `quality-and-test.yml` catches this on Linux by failing when `git diff -- dist/` is non-empty after a rebuild, so an unrebuilt artifact fails CI rather than shipping quietly.
-
-## Documentation Guidelines
-
-- **Main README**: keep only common, frequently-used parameters to avoid clutter.
-- **CLI Documentation** (`docs/cli-usage.md` and locale variants): include **all** CLI parameters with detailed usage examples.
-- **Rare or advanced parameters**: should have full documentation in `docs/cli-usage*.md` but minimal or no mention in the main README. Examples: `--title`, `--incognito`, `--system-tray-icon`, `--multi-window`, `--min-width`, `--min-height`.
-- **README popular-packages showcase**: apps render in pairs of `<td>` cells, each with a 600px-wide screenshot from `https://raw.githubusercontent.com/tw93/static/main/pake/<Title>.png` or `.jpg` (the showcase currently mixes both; source spec 2624x1784, a Retina window capture). Upload the screenshot to `tw93/static` before pushing the README row, and note the app's download links stay 404 until the next `V*` release builds its assets.
-- **App list curation**: judge showcase or `default_app_list.json` additions and removals with real demand from `gh release view <tag> --json assets` download counts, not intuition. Keep both README locales in the same order.
-- **No WeChat** (maintainer 2026-11-25): WeChat forbids sign-in from unofficial clients and restricts accounts that do it, so no WeChat app goes in `default_app_list.json`, the gallery or site styles, and the FAQ points users to the official client. A UOS-header workaround signed in once, then the account lost QR sign-in on new devices for about two weeks; it was reverted in `be66cccb`. Do not restore WeChat or suggest packaging wx.qq.com.
-- **Key configuration files**:
-  - `src-tauri/pake.json` - default app configuration (CLI options are merged into it at build time).
-  - `src-tauri/tauri.conf.json` - shared Tauri settings.
-  - `src-tauri/tauri.{macos,windows,linux}.conf.json` - per-platform overrides.
+Symptom: tests or release builds use stale CLI behavior after a `bin/` or `package.json` edit. Fix with `pnpm run cli:build` and commit the regenerated `dist/cli.js`; staging and the CI check are in Working Principles above.
