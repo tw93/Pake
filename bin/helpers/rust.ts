@@ -151,15 +151,19 @@ function getVsWherePath(): string {
  * the same registry vswhere reads), so checking PATH directly would warn on
  * most MSVC machines.
  */
-export function hasWindowsMsvcBuildTools(): boolean {
+export function hasWindowsMsvcBuildTools(arch: string = process.arch): boolean {
   const vswhere = getVsWherePath();
   if (!fsExtra.pathExistsSync(vswhere)) return false;
+  const component =
+    arch === 'arm64'
+      ? 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+      : 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64';
   try {
     const { stdout } = execaSync(vswhere, [
       '-products',
       '*',
       '-requires',
-      'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+      component,
       '-property',
       'installationPath',
     ]);

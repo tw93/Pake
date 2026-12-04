@@ -384,7 +384,7 @@ jobs:
           $args += "--width", $env:INPUT_WIDTH
           $args += "--height", $env:INPUT_HEIGHT
 
-          $arch = if ("${{ matrix.build }}" -eq "windows-arm64") { "arm64" } else { "x64" }
+          $arch = if ($env:RUNNER_ARCH -eq "ARM64") { "arm64" } else { "x64" }
           $args += "--targets", $arch
 
           node dist/cli.js $args
