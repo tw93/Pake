@@ -87,8 +87,8 @@ runs:
       if: env.SETUP_RUST == 'true' && runner.os == 'Windows'
       uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
       with:
-        toolchain: stable-x86_64-msvc
-        target: x86_64-pc-windows-msvc
+        toolchain: ${{ runner.arch == 'ARM64' && 'stable-aarch64-pc-windows-msvc' || 'stable-x86_64-msvc' }}
+        target: ${{ runner.arch == 'ARM64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
 
     - name: Setup Rust for macOS
       if: env.SETUP_RUST == 'true' && runner.os == 'macOS'
@@ -127,20 +127,21 @@ runs:
       uses: actions/cache@v4
       id: wix-cache
       with:
-        path: C:\Program Files (x86)\WiX Toolset v3.11
-        key: windows-wix-3.11.2
+        path: C:\wix311
+        key: windows-wix-3.11.2-binaries
 
     - name: Install WIX Toolset
       if: env.SETUP_SYSTEM == 'true' && runner.os == 'Windows' && steps.wix-cache.outputs.cache-hit != 'true'
       shell: powershell
       run: |
         try {
-          # Download and install WIX Toolset v3.11
-          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311.exe" -OutFile "wix311.exe"
-          Start-Process -FilePath "wix311.exe" -ArgumentList "/quiet" -Wait
+          # Portable WiX v3.11.2 binaries work on both x64 and ARM64 (WoW64)
+          Invoke-WebRequest -Uri "https://github.com/wixtoolset/wix3/releases/download/wix3112rtm/wix311-binaries.zip" -OutFile "wix311.zip"
+          Expand-Archive -Path "wix311.zip" -DestinationPath "C:\wix311" -Force
+          Remove-Item -Path "wix311.zip" -Force
           Write-Host "✅ WIX Toolset installed successfully"
         } catch {
-          Write-Error "Failed to install WIX Toolset: $($_.Exception.Message)"
+          Write-Error "Failed to setup WiX Toolset: $($_.Exception.Message)"
           exit 1
         }
 
@@ -148,9 +149,8 @@ runs:
       if: env.SETUP_SYSTEM == 'true' && runner.os == 'Windows'
       shell: powershell
       run: |
-        $wixPath = "${env:ProgramFiles(x86)}\WiX Toolset v3.11\bin"
-        if (Test-Path $wixPath) {
-          echo $wixPath >> $env:GITHUB_PATH
+        if (Test-Path "C:\wix311") {
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\wix311"
         }
 
     # Build optimizations (caching). No sccache: its per-crate cache entries hit
@@ -160,5 +160,5 @@ runs:
       uses: swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
       with:
         workspaces: "src-tauri -> target"
-        shared-key: "pake-build-${{ runner.os }}"
+        shared-key: "pake-build-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}"
         save-if: ${{ inputs.rust-cache-save == 'true' }}

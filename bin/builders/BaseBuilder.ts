@@ -144,6 +144,7 @@ export default abstract class BaseBuilder {
 
     if (
       IS_WIN &&
+      this.options.targets !== 'arm64' &&
       this.options.windowsToolchain !== 'gnu' &&
       !hasWindowsMsvcBuildTools() &&
       hasWindowsGnuToolchain()

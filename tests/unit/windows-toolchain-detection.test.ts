@@ -33,7 +33,28 @@ describe('hasWindowsMsvcBuildTools', () => {
       stdout: 'C:\\Program Files\\Microsoft Visual Studio\\2022\\Community',
     });
 
-    expect(hasWindowsMsvcBuildTools()).toBe(true);
+    expect(hasWindowsMsvcBuildTools('x64')).toBe(true);
+    expect(execaSyncMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([
+        'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+      ]),
+    );
+  });
+
+  it('queries the ARM64 VC tools component on Windows ARM64', () => {
+    pathExistsSyncMock.mockReturnValue(true);
+    execaSyncMock.mockReturnValue({
+      stdout: 'C:\\Program Files\\Microsoft Visual Studio\\2022\\BuildTools',
+    });
+
+    expect(hasWindowsMsvcBuildTools('arm64')).toBe(true);
+    expect(execaSyncMock).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.arrayContaining([
+        'Microsoft.VisualStudio.Component.VC.Tools.ARM64',
+      ]),
+    );
   });
 
   it('returns false when vswhere finds no matching installation', () => {

@@ -31,6 +31,15 @@ const makeWinBuilder = (targets: string, windowsToolchain?: 'msvc' | 'gnu') =>
     windowsToolchain,
   } as PakeAppOptions);
 
+describe('WinBuilder MSI file name', () => {
+  it('uses the WiX arch names (x64/arm64) so the built MSI is found', () => {
+    expect(makeWinBuilder('x64').getFileName()).toBe('Demo_1.0.0_x64_en-US');
+    expect(makeWinBuilder('arm64').getFileName()).toBe(
+      'Demo_1.0.0_arm64_en-US',
+    );
+  });
+});
+
 describe('WinBuilder toolchain target selection', () => {
   it('keeps the default msvc triples when windowsToolchain is not set', () => {
     expect((makeWinBuilder('x64') as any).getTauriTarget('x64')).toBe(

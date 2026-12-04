@@ -812,16 +812,19 @@ function getVsWherePath() {
  * the same registry vswhere reads), so checking PATH directly would warn on
  * most MSVC machines.
  */
-function hasWindowsMsvcBuildTools() {
+function hasWindowsMsvcBuildTools(arch = process.arch) {
     const vswhere = getVsWherePath();
     if (!fsExtra.pathExistsSync(vswhere))
         return false;
+    const component = arch === 'arm64'
+        ? 'Microsoft.VisualStudio.Component.VC.Tools.ARM64'
+        : 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64';
     try {
         const { stdout } = execaSync(vswhere, [
             '-products',
             '*',
             '-requires',
-            'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            component,
             '-property',
             'installationPath',
         ]);
@@ -2095,6 +2098,7 @@ class BaseBuilder {
         }
         ensureRustEnv();
         if (IS_WIN &&
+            this.options.targets !== 'arm64' &&
             this.options.windowsToolchain !== 'gnu' &&
             !hasWindowsMsvcBuildTools() &&
             hasWindowsGnuToolchain()) {
@@ -2583,7 +2587,8 @@ class WinBuilder extends BaseBuilder {
     getFileName() {
         const { name } = this.options;
         const language = this.options.installerLanguage;
-        const targetArch = this.getArchDisplayName(this.buildArch);
+        // WiX names the MSI after the arch itself (x64/arm64), not the macOS-style aarch64.
+        const targetArch = this.buildArch;
         return `${name}_${this.options.appVersion}_${targetArch}_${language}`;
     }
     getBuildCommand(packageManager = 'pnpm') {

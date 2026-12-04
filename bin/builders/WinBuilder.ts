@@ -48,7 +48,8 @@ export default class WinBuilder extends BaseBuilder {
   getFileName(): string {
     const { name } = this.options;
     const language = this.options.installerLanguage;
-    const targetArch = this.getArchDisplayName(this.buildArch);
+    // WiX names the MSI after the arch itself (x64/arm64), not the macOS-style aarch64.
+    const targetArch = this.buildArch;
     return `${name}_${this.options.appVersion}_${targetArch}_${language}`;
   }
 
