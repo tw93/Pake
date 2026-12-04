@@ -70,11 +70,17 @@
       id: toBase64Url(descriptor.id),
     }));
 
+  const isUserActive = () => {
+    const activation = window.navigator && window.navigator.userActivation;
+    return activation ? Boolean(activation.isActive) : true;
+  };
+
   const createRequest = (options) => {
     const selection = options.authenticatorSelection;
     const extensions = options.extensions;
     return {
       kind: "create",
+      userActive: isUserActive(),
       publicKey: {
         challenge: toBase64Url(options.challenge),
         rp: { id: options.rp && options.rp.id },
@@ -103,6 +109,7 @@
 
   const getRequest = (options) => ({
     kind: "get",
+    userActive: isUserActive(),
     publicKey: {
       challenge: toBase64Url(options.challenge),
       rpId: options.rpId,

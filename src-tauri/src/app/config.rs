@@ -51,6 +51,11 @@ pub struct WindowConfig {
     /// Set by the runtime builder, not a CLI flag.
     #[serde(default)]
     pub hide_dock_icon: bool,
+    /// Runtime-configured compact popover window anchored to the macOS menu bar
+    /// icon or Windows tray icon, auto-hiding on blur unless pinned via Always
+    /// on Top.
+    #[serde(default)]
+    pub popover: bool,
     /// The per-site tweaks `style.js` puts on a few sites, such as X's
     /// centred column. Set by the runtime builder, not a CLI flag: an app
     /// whose extension restyles its site turns them off so the two do not
@@ -175,13 +180,19 @@ pub struct PakeConfig {
 }
 
 impl PakeConfig {
+    pub fn is_popover(&self) -> bool {
+        cfg!(any(target_os = "macos", target_os = "windows"))
+            && self.windows.first().is_some_and(|w| w.popover)
+    }
+
     pub fn show_system_tray(&self) -> bool {
-        self.system_tray.copied()
+        self.system_tray.copied() || self.is_popover()
     }
 
     /// The Dock icon goes only when the menu bar icon is there to open the app.
+    /// A popover never has one: it lives under its menu bar icon.
     pub fn hides_dock_icon(&self) -> bool {
-        self.windows[0].hide_dock_icon && self.show_system_tray()
+        (self.windows[0].hide_dock_icon || self.is_popover()) && self.show_system_tray()
     }
 
     pub fn remote_capability(
@@ -334,6 +345,33 @@ mod tests {
     }
 
     #[test]
+    fn popover_is_opt_in_and_turns_on_the_tray_on_macos_and_windows() {
+        let mut config = config_for("https://example.com");
+        let mut window = serde_json::to_value(config.windows[0].clone()).unwrap();
+        window.as_object_mut().unwrap().remove("popover");
+        config.windows[0] = serde_json::from_value(window).unwrap();
+        assert!(!config.windows[0].popover);
+        assert!(!config.is_popover());
+
+        config.system_tray = FunctionON {
+            macos: false,
+            linux: false,
+            windows: false,
+        };
+        assert!(!config.show_system_tray());
+
+        config.windows[0].popover = true;
+        config.windows[0].hide_dock_icon = false;
+        let supported = cfg!(any(target_os = "macos", target_os = "windows"));
+        assert_eq!(config.is_popover(), supported);
+        assert_eq!(config.show_system_tray(), supported);
+        assert_eq!(config.hides_dock_icon(), supported);
+
+        config.windows.clear();
+        assert!(!config.is_popover());
+    }
+
+    #[test]
     fn site_styles_stay_on_unless_the_builder_turns_them_off() {
         let window = config_for("https://example.com").windows.remove(0);
         let mut window = serde_json::to_value(window).unwrap();
@@ -411,6 +449,7 @@ mod tests {
             "send_notification",
             "close_notification",
             "set_zoom",
+            "plugin:opener|open_url",
             "plugin:window|is_fullscreen",
         ] {
             for label in ["pake", "pake-1"] {
@@ -580,5 +619,18 @@ mod tests {
             "pake",
             Some("https://example.com/")
         ));
+        for forbidden in [
+            "plugin:opener|open_path",
+            "plugin:opener|reveal_item_in_dir",
+        ] {
+            assert!(
+                !allows(&acl, forbidden, "pake", None),
+                "unexpected local permission for {forbidden}"
+            );
+            assert!(
+                !allows(&acl, forbidden, "pake", Some("https://example.com/")),
+                "unexpected remote permission for {forbidden}"
+            );
+        }
     }
 }

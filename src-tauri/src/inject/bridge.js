@@ -51,8 +51,8 @@
       core: Object.freeze({ invoke }),
       window: Object.freeze({ getCurrentWindow: () => currentWindow }),
       shell: Object.freeze({
-        open: (path, openWith) =>
-          invoke("plugin:shell|open", { path, with: openWith }),
+        open: (url, openWith) =>
+          invoke("plugin:opener|open_url", { url, with: openWith }),
       }),
     }),
   });

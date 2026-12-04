@@ -188,7 +188,7 @@ export default class LinuxBuilder extends BaseBuilder {
         executable: 'tar',
         args: ['-xf', path.join(controlDir, dataArchive), '-C', dataDir],
       });
-      const installedSize = await this.getDirectorySize(dataDir);
+      const installedSize = await this.getPathSize(dataDir);
       const pkgInfo = `pkgname = ${packageName}
 pkgbase = ${packageName}
 pkgver = ${version}-1
@@ -250,21 +250,6 @@ post_remove() {
       }
       await fsExtra.remove(workDir);
     }
-  }
-
-  private async getDirectorySize(directory: string): Promise<number> {
-    let size = 0;
-    for (const entry of await fsExtra.readdir(directory, {
-      withFileTypes: true,
-    })) {
-      const entryPath = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        size += await this.getDirectorySize(entryPath);
-      } else if (entry.isFile()) {
-        size += (await fsExtra.stat(entryPath)).size;
-      }
-    }
-    return size;
   }
 
   // Override buildAndCopy to ensure currentBuildType is synced if called directly, though the loop above handles it most of the time.

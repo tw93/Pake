@@ -68,11 +68,16 @@ function setZoom(zoom) {
     invoke("set_zoom", { percent: zoomPercent }).catch(() => {});
   }
 
-  window.localStorage.setItem("htmlZoom", normalizedZoom);
+  try {
+    window.localStorage.setItem("htmlZoom", normalizedZoom);
+  } catch {}
 }
 
 function zoomCommon(zoomChange) {
-  const currentZoom = window.localStorage.getItem("htmlZoom") || "100%";
+  let currentZoom = "100%";
+  try {
+    currentZoom = window.localStorage.getItem("htmlZoom") || "100%";
+  } catch {}
   setZoom(zoomChange(normalizeZoomPercent(currentZoom)));
 }
 
@@ -192,8 +197,23 @@ function handleWindowShortcut(event) {
   action();
 }
 
+const EDITABLE_SKIPPED_SHORTCUTS = new Set(["ArrowUp", "ArrowDown", "[", "]"]);
+
 function handleWebShortcut(event) {
-  if (isNonMacDesktop() && event.ctrlKey) {
+  if (event.defaultPrevented || event.altKey) {
+    return;
+  }
+  if (event.shiftKey && event.key !== "+") {
+    return;
+  }
+  if (
+    EDITABLE_SKIPPED_SHORTCUTS.has(event.key) &&
+    isEditableElement(document.activeElement)
+  ) {
+    return;
+  }
+
+  if (isNonMacDesktop() && event.ctrlKey && !event.metaKey) {
     handleShortcut(event);
     return;
   }
@@ -201,7 +221,7 @@ function handleWebShortcut(event) {
   const isMac = /mac/i.test(getDesktopPlatform());
   const isMacScrollShortcut =
     event.key === "ArrowUp" || event.key === "ArrowDown";
-  if (isMac && event.metaKey && isMacScrollShortcut) {
+  if (isMac && event.metaKey && !event.ctrlKey && isMacScrollShortcut) {
     handleShortcut(event);
   }
 }
@@ -561,12 +581,12 @@ const PREVIEWABLE_MEDIA_EXTENSIONS = [
   "m4a",
 ];
 
-// Path fragments that often host real file downloads. Keep this list narrow:
-// SPA roots such as "/assets/", "/dist/", "/files/", "/releases/", and
-// "/attachments/" have already been mistaken for downloads in the wild.
-// Prefer real file extensions, the download attribute, or ?download /
-// ?attachment query hints whenever possible.
-const DOWNLOAD_PATH_PATTERNS = ["/download/"];
+// Path fragments that often host real file downloads. Keep this list empty:
+// SPA routes such as "/assets/", "/dist/", "/files/", "/releases/",
+// "/attachments/", and "/download/" (e.g. "/download/mac") have been mistaken
+// for downloads in the wild. Real downloads still match via the download
+// attribute, ?download / ?attachment query hints, or file extensions.
+const DOWNLOAD_PATH_PATTERNS = [];
 
 // Language detection utilities
 function getUserLanguage() {
@@ -583,20 +603,15 @@ function isChineseLanguage(language = getUserLanguage()) {
   );
 }
 
-// User notification helper
+// User notification helper. Rust download_file already shows an in-page toast
+// on failure via show_toast, so avoid raising a second Web Notification (which
+// would also increment the Dock unread badge).
 function showDownloadError(filename) {
   const isChinese = isChineseLanguage();
   const message = isChinese
     ? `下载失败: ${filename}`
     : `Download failed: ${filename}`;
-
-  if (window.Notification && Notification.permission === "granted") {
-    new Notification(isChinese ? "下载错误" : "Download Error", {
-      body: message,
-    });
-  } else {
-    console.error(message);
-  }
+  console.error(message);
 }
 
 function getExtension(url) {
@@ -826,7 +841,7 @@ document.addEventListener("DOMContentLoaded", () => {
         handleWindowFullscreenShortcut,
         true,
       );
-      document.addEventListener("keyup", handleWebShortcut);
+      document.addEventListener("keydown", handleWebShortcut);
       window.addEventListener("keydown", handleWindowShortcut);
     }
   }
@@ -876,10 +891,10 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    invoke("plugin:shell|open", {
-      path: url,
+    invoke("plugin:opener|open_url", {
+      url,
     }).catch((error) => {
-      console.error("Failed to open URL with shell:", url, error);
+      console.error("Failed to open URL with opener:", url, error);
     });
   };
 
@@ -1074,7 +1089,12 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const target = anchorElement.target;
-      const hrefUrl = new URL(anchorElement.href);
+      let hrefUrl;
+      try {
+        hrefUrl = new URL(anchorElement.href);
+      } catch {
+        return;
+      }
       if (["mailto:", "tel:"].includes(hrefUrl.protocol)) return;
       const absoluteUrl = hrefUrl.href;
       let filename = anchorElement.download || getFilenameFromUrl(absoluteUrl);
@@ -1627,7 +1647,10 @@ document.addEventListener("DOMContentLoaded", () => {
 })();
 
 function setDefaultZoom() {
-  const htmlZoom = window.localStorage.getItem("htmlZoom");
+  let htmlZoom = null;
+  try {
+    htmlZoom = window.localStorage.getItem("htmlZoom");
+  } catch {}
   if (htmlZoom) {
     setZoom(htmlZoom);
   } else if (window.pakeConfig?.zoom && window.pakeConfig.zoom !== 100) {

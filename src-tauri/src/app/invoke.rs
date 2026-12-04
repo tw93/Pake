@@ -1372,15 +1372,34 @@ pub fn set_dock_badge_label(app: AppHandle, label: Option<String>) -> Result<(),
     }
 }
 
+fn parse_theme_mode(mode: &str) -> Option<Option<Theme>> {
+    match mode {
+        "dark" => Some(Some(Theme::Dark)),
+        "light" => Some(Some(Theme::Light)),
+        "system" => Some(None),
+        _ => None,
+    }
+}
+
 #[command]
 pub async fn update_theme_mode(app: AppHandle, mode: String) {
-    let theme = if mode == "dark" {
-        Theme::Dark
-    } else {
-        Theme::Light
+    if app
+        .try_state::<crate::app::window::MultiWindowState>()
+        .is_some_and(|state| {
+            state
+                .pake_config
+                .windows
+                .first()
+                .is_some_and(|window| window.dark_mode)
+        })
+    {
+        return;
+    }
+    let Some(theme) = parse_theme_mode(&mode) else {
+        return;
     };
     for window in app.webview_windows().values() {
-        let _ = window.set_theme(Some(theme));
+        let _ = window.set_theme(theme);
     }
 }
 
@@ -2189,5 +2208,14 @@ mod tests {
             assert!(white_pixels > 4, "missing white glyph pixels for {sample}");
             assert!(red_pixels > 200, "missing red badge pixels for {sample}");
         }
+    }
+
+    #[test]
+    fn theme_mode_parser_maps_dark_light_system_and_rejects_unknown_values() {
+        assert_eq!(parse_theme_mode("dark"), Some(Some(Theme::Dark)));
+        assert_eq!(parse_theme_mode("light"), Some(Some(Theme::Light)));
+        assert_eq!(parse_theme_mode("system"), Some(None));
+        assert_eq!(parse_theme_mode(""), None);
+        assert_eq!(parse_theme_mode("auto"), None);
     }
 }

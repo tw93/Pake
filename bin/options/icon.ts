@@ -517,21 +517,20 @@ export async function handleIcon(
  * Generates icon service URLs for a domain
  */
 function generateIconServiceUrls(domain: string): string[] {
-  const logoDevUrls = API_KEYS.logoDev
+  const logoDevUrls = [...API_KEYS.logoDev]
     .sort(() => Math.random() - 0.5)
     .map(
       (token) =>
         `https://img.logo.dev/${domain}?token=${token}&format=png&size=256`,
     );
 
-  const brandfetchUrls = API_KEYS.brandfetch
+  const brandfetchUrls = [...API_KEYS.brandfetch]
     .sort(() => Math.random() - 0.5)
     .map((key) => `https://cdn.brandfetch.io/${domain}/w/400/h/400?c=${key}`);
 
   return [
     ...logoDevUrls,
     ...brandfetchUrls,
-    `https://logo.clearbit.com/${domain}?size=256`,
     `https://www.google.com/s2/favicons?domain=${domain}&sz=256`,
     `https://favicon.is/${domain}`,
     `https://${domain}/favicon.ico`,

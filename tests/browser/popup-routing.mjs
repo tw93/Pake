@@ -38,7 +38,8 @@ async function fixture(frame, run, config = {}) {
         window.__PAKE_NATIVE__ = {
           core: {
             invoke: (cmd, args) => {
-              if (cmd === "plugin:shell|open") window.opened.push(args.path);
+              if (cmd === "plugin:opener|open_url")
+                window.opened.push(args.url);
               return Promise.resolve();
             },
           },
@@ -48,9 +49,9 @@ async function fixture(frame, run, config = {}) {
           ? source
           : source.slice(0, 3))
           (0, eval)(script);
-        // tauri-plugin-shell 2.3.5 ships this listener in every app: any
-        // target="_blank" link goes to the system browser, whether or not
-        // the page prevented the click.
+        // Simulate a host click listener that opens any target="_blank" link
+        // that still bubbles as _blank, verifying Pake's click guard retargets
+        // internal and addressless new-tab links before the bubble.
         if (window === window.top)
           document.addEventListener("DOMContentLoaded", () => {
             document.body.addEventListener("click", (event) => {
@@ -62,9 +63,12 @@ async function fixture(frame, run, config = {}) {
                     /^https?:\/\//.test(node.href) &&
                     node.target === "_blank"
                   ) {
-                    window.__PAKE_NATIVE__.core.invoke("plugin:shell|open", {
-                      path: node.href,
-                    });
+                    window.__PAKE_NATIVE__.core.invoke(
+                      "plugin:opener|open_url",
+                      {
+                        url: node.href,
+                      },
+                    );
                     event.preventDefault();
                   }
                   break;

@@ -585,6 +585,7 @@ pub fn sync_always_on_top_check(window: &WebviewWindow) {
     if let Some(item) = ALWAYS_ON_TOP_ITEM.get() {
         let _ = item.set_checked(window.is_always_on_top().unwrap_or(false));
     }
+    crate::app::setup::sync_tray_always_on_top_check(window);
 }
 
 fn focused_webview_window(app_handle: &AppHandle) -> Option<WebviewWindow> {

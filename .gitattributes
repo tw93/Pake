@@ -10,7 +10,6 @@ node_modules/**/*         linguist-vendored
 # Exclude build artifacts and config files
 /cli.js                   linguist-vendored
 /rollup.config.js         linguist-vendored
-/icns2png.py              linguist-vendored
 *.json                    linguist-vendored
 
 # Exclude Tauri generated and vendor code

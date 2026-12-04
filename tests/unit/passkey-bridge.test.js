@@ -17,7 +17,7 @@ const b64url = (bytes) =>
     .replace(/\//g, "_")
     .replace(/=+$/, "");
 
-function load({ reply, handler = true, top = true } = {}) {
+function load({ reply, handler = true, top = true, userActive } = {}) {
   class PublicKeyCredential {
     static isUserVerifyingPlatformAuthenticatorAvailable() {
       return Promise.resolve(false);
@@ -48,6 +48,10 @@ function load({ reply, handler = true, top = true } = {}) {
     addEventListener: page.addEventListener.bind(page),
     removeEventListener: page.removeEventListener.bind(page),
     dispatchEvent: page.dispatchEvent.bind(page),
+    navigator:
+      userActive === undefined
+        ? undefined
+        : { userActivation: { isActive: userActive } },
     PublicKeyCredential,
     CredentialsContainer,
     AuthenticatorAttestationResponse,
@@ -187,13 +191,17 @@ describe("passkey bridge", () => {
   });
 
   it("answers a sign-in with an assertion carrying the user handle", async () => {
-    const { window, credentials, posted } = load({ reply: () => signedIn });
+    const { window, credentials, posted } = load({
+      reply: () => signedIn,
+      userActive: true,
+    });
     const credential = await credentials.get({
       publicKey: { challenge: new Uint8Array([1]), rpId: "example.com" },
     });
     expect(posted[0]).toEqual({
       id: 1,
       kind: "get",
+      userActive: true,
       publicKey: { challenge: "AQ", rpId: "example.com", allowCredentials: [] },
     });
     expect(
@@ -203,6 +211,30 @@ describe("passkey bridge", () => {
     expect(credential.toJSON().response.signature).toBe(
       signedIn.response.signature,
     );
+  });
+
+  it("forwards userActivation on create and get so background probes stay silent", async () => {
+    const inactive = load({
+      reply: (req) => (req.kind === "create" ? created : signedIn),
+      userActive: false,
+    });
+    await inactive.credentials.get({
+      publicKey: { challenge: new Uint8Array([1]), rpId: "x.com" },
+    });
+    await inactive.credentials.create(createOptions);
+    expect(inactive.posted[0].userActive).toBe(false);
+    expect(inactive.posted[1].userActive).toBe(false);
+
+    const active = load({
+      reply: () => created,
+      userActive: true,
+    });
+    await active.credentials.create(createOptions);
+    expect(active.posted[0].userActive).toBe(true);
+
+    const fallback = load({ reply: () => created });
+    await fallback.credentials.create(createOptions);
+    expect(fallback.posted[0].userActive).toBe(true);
   });
 
   it("raises the native side's failure as the DOMException a browser would", async () => {

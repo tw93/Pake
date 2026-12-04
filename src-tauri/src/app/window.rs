@@ -520,9 +520,12 @@ fn open_requested_window(
     app: &AppHandle,
     config: &PakeConfig,
     tauri_config: &Config,
+    opener: &str,
     target_url: Url,
     features: NewWindowFeatures,
 ) -> tauri::Result<WebviewWindow> {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = opener;
     let state = app.state::<MultiWindowState>();
     let label = state.next_popup_label();
     let window = build_window(
@@ -542,9 +545,133 @@ fn open_requested_window(
         let _ = window.set_title(host);
     }
     reapply_window_icon(&window);
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    keep_popup_on_screen(app, opener, &window);
     let _ = window.set_focus();
 
     Ok(window)
+}
+
+/// A window frame in physical pixels: x, y, width, height.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+type Frame = (f64, f64, f64, f64);
+
+/// A page places its popup from its own window's frame, and Notion's Google
+/// sign-in reads that frame as zero in a macOS app: it asked for (-305, 800)
+/// points, most of the window off the screen. A popup that does not sit wholly
+/// on one monitor's work area goes over its opener instead.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn keep_popup_on_screen(app: &AppHandle, opener: &str, popup: &WebviewWindow) {
+    fn frame(position: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) -> Frame {
+        (
+            f64::from(position.x),
+            f64::from(position.y),
+            f64::from(size.width),
+            f64::from(size.height),
+        )
+    }
+    let (Ok(position), Ok(size)) = (popup.outer_position(), popup.outer_size()) else {
+        return;
+    };
+    let work_areas: Vec<Frame> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| frame(monitor.work_area().position, monitor.work_area().size))
+        .collect();
+    let Some(opener) = app.get_webview_window(opener) else {
+        return;
+    };
+    let (Ok(opener_position), Ok(opener_size)) = (opener.outer_position(), opener.outer_size())
+    else {
+        return;
+    };
+    let Some(monitor) = opener
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())
+    else {
+        return;
+    };
+    let work = monitor.work_area();
+    if let Some((x, y)) = popup_position_on_screen(
+        frame(position, size),
+        frame(opener_position, opener_size),
+        &work_areas,
+        frame(work.position, work.size),
+    ) {
+        let _ = popup.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+/// Where a popup goes when it is not wholly on any work area: centred over its
+/// opener and kept inside the opener's work area. `None` leaves it where the
+/// page put it.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn popup_position_on_screen(
+    popup: Frame,
+    opener: Frame,
+    work_areas: &[Frame],
+    opener_work: Frame,
+) -> Option<(i32, i32)> {
+    let (x, y, width, height) = popup;
+    let on_screen = work_areas.iter().any(|&(wx, wy, ww, wh)| {
+        x >= wx && y >= wy && x + width <= wx + ww && y + height <= wy + wh
+    });
+    if on_screen {
+        return None;
+    }
+    let (ox, oy, ow, oh) = opener;
+    Some(crate::app::setup::clamp_to_work_area(
+        (ox + (ow - width) / 2.0, oy + (oh - height) / 2.0),
+        (width, height),
+        (opener_work.0, opener_work.1),
+        (opener_work.2, opener_work.3),
+    ))
+}
+
+#[cfg(test)]
+mod popup_position_tests {
+    use super::popup_position_on_screen;
+
+    const SCREEN: (f64, f64, f64, f64) = (0.0, 76.0, 3456.0, 2158.0);
+    const OPENER: (f64, f64, f64, f64) = (528.0, 142.0, 2400.0, 1616.0);
+
+    #[test]
+    fn a_popup_mostly_off_the_screen_goes_over_its_opener() {
+        // Notion's Google sign-in on a 2x Mac, 2026-12-04: (-305, 800) points.
+        let popup = (-610.0, 1600.0, 1220.0, 1456.0);
+        assert_eq!(
+            popup_position_on_screen(popup, OPENER, &[SCREEN], SCREEN),
+            Some((1118, 222))
+        );
+    }
+
+    #[test]
+    fn a_popup_on_the_screen_stays_where_the_page_put_it() {
+        let popup = (1138.0, 250.0, 1180.0, 1716.0);
+        assert_eq!(
+            popup_position_on_screen(popup, OPENER, &[SCREEN], SCREEN),
+            None
+        );
+        // Wholly on a second monitor to the right counts as on the screen.
+        let second = (3456.0, 0.0, 1920.0, 1080.0);
+        let there = (3600.0, 100.0, 800.0, 600.0);
+        assert_eq!(
+            popup_position_on_screen(there, OPENER, &[SCREEN, second], SCREEN),
+            None
+        );
+    }
+
+    #[test]
+    fn a_popup_larger_than_the_work_area_starts_at_its_corner() {
+        let popup = (-100.0, -100.0, 4000.0, 3000.0);
+        assert_eq!(
+            popup_position_on_screen(popup, OPENER, &[SCREEN], SCREEN),
+            Some((0, 76))
+        );
+    }
 }
 
 /// Open a multi-window clone of the home app. The window is built hidden and
@@ -600,7 +727,9 @@ pub fn enter_configured_fullscreen(window: &WebviewWindow) {
     let configured = window
         .app_handle()
         .try_state::<MultiWindowState>()
-        .is_some_and(|state| state.pake_config.windows[0].fullscreen);
+        .is_some_and(|state| {
+            state.pake_config.windows[0].fullscreen && !state.pake_config.is_popover()
+        });
     let Ok(mut entered) = ENTERED.lock() else {
         return;
     };
@@ -630,11 +759,39 @@ pub fn any_app_window_visible(app: &AppHandle) -> bool {
     })
 }
 
+/// Whether the popover itself is on screen. An extension page or sign-in popup
+/// left open beside it does not count: the tray, the shortcut and Show decide on
+/// the popover alone.
+pub fn popover_visible(app: &AppHandle) -> bool {
+    app.get_webview_window("pake").is_some_and(|window| {
+        window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
+    })
+}
+
 /// Hide every webview window (main + multi-window clones). Used by tray Hide
 /// and the activation shortcut so secondary windows are not left on screen.
 pub fn hide_all_app_windows(app: &AppHandle) {
     for window in app.webview_windows().values() {
         let _ = window.hide();
+    }
+}
+
+/// Hides a popover by its icon, its shortcut, its menu or Cmd+W. On macOS the
+/// app is hidden too, so the keyboard goes back to the app that had it rather
+/// than staying with an accessory app that has no window.
+pub fn hide_popover(app: &AppHandle) {
+    hide_all_app_windows(app);
+    #[cfg(target_os = "macos")]
+    let _ = app.hide();
+}
+
+/// Undoes `hide_popover`'s macOS app hide before a popover shows again. This is
+/// the app being unhidden, not a window: each window still goes through
+/// `show_all_app_windows`, which reapplies its icon.
+#[cfg(target_os = "macos")]
+pub fn unhide_app(app: &AppHandle) {
+    if let Err(error) = app.show() {
+        eprintln!("[Pake] Failed to unhide the app: {error}");
     }
 }
 
@@ -771,11 +928,14 @@ fn build_window(
         visible,
         new_window_features,
     } = opts;
+    let is_main_popover = label == "pake" && config.is_popover();
     // A window a page opened: a sign-in popup, a blank two-stage one.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let page_popup = new_window_features.is_some();
     #[cfg(target_os = "macos")]
     let use_native_window_tabbing = config.multi_window && new_window_features.is_none();
+    #[cfg(target_os = "macos")]
+    let use_native_window_tabbing = use_native_window_tabbing && !config.is_popover();
     #[cfg(target_os = "macos")]
     let prefer_native_window_tabbing = use_native_window_tabbing && label != "pake";
 
@@ -932,7 +1092,7 @@ fn build_window(
         // Linux builds every window hidden and shows it once its title bar is in.
         .visible(visible && !cfg!(target_os = "linux"))
         .resizable(window_config.resizable)
-        .maximized(window_config.maximize);
+        .maximized(window_config.maximize && !is_main_popover);
 
     #[cfg(target_os = "windows")]
     if !dynamic_windows_ua && !user_agent.is_empty() {
@@ -985,7 +1145,10 @@ fn build_window(
     // leaving full screen kept the screen's size instead of the configured one.
     #[cfg(target_os = "windows")]
     {
-        window_builder = window_builder.fullscreen(window_config.fullscreen);
+        window_builder = window_builder.fullscreen(window_config.fullscreen && !is_main_popover);
+        if is_main_popover {
+            window_builder = window_builder.skip_taskbar(true);
+        }
     }
 
     if window_config.min_width > 0.0 || window_config.min_height > 0.0 {
@@ -1011,6 +1174,7 @@ fn build_window(
         let app_handle = app.clone();
         let popup_config = config.clone();
         let popup_tauri_config = tauri_config.clone();
+        let opener = label.to_string();
         window_builder = window_builder.on_new_window(move |target_url, features| {
             // Even without --new-window, two-stage popups need a real webview
             // with our download delegate, never a proxy for the main window.
@@ -1025,6 +1189,7 @@ fn build_window(
                 &app_handle,
                 &popup_config,
                 &popup_tauri_config,
+                &opener,
                 target_url,
                 features,
             ) {
@@ -1070,8 +1235,12 @@ fn build_window(
 
     window_builder = window_builder
         .initialization_script(include_str!("../inject/event.js"))
-        .initialization_script(include_str!("../inject/style.js"))
-        .initialization_script(include_str!("../inject/theme_refresh.js"));
+        .initialization_script(include_str!("../inject/style.js"));
+
+    if !window_config.dark_mode {
+        window_builder =
+            window_builder.initialization_script(include_str!("../inject/theme_refresh.js"));
+    }
 
     #[cfg(target_os = "macos")]
     if window_config.title_bar_follows_page() {
@@ -1527,9 +1696,10 @@ fn build_window(
 
     // WebView2 raises WindowCloseRequested for the same call, and Wry answers
     // by destroying the web view's own container, which left the popup's frame
-    // on screen with nothing in it (measured in a Windows 11 VM).
+    // on screen with nothing in it (measured in a Windows 11 VM). Extension
+    // settings windows (e.g. a popup's Done button) close the same way.
     #[cfg(target_os = "windows")]
-    if page_popup {
+    if page_popup || label == "extension-settings" {
         let popup = window.clone();
         if let Err(error) = window.with_webview(move |webview| {
             use webview2_com::WindowCloseRequestedEventHandler;
@@ -1615,6 +1785,42 @@ fn build_window(
             },
             Err(error) => {
                 eprintln!("[Pake] Failed to access the macOS window for tabbing: {error}");
+            }
+        });
+    }
+
+    // Summon a menu-bar popover onto the active Space (including over full-screen
+    // apps) instead of switching Spaces back to wherever it was last open.
+    #[cfg(target_os = "macos")]
+    if is_main_popover {
+        let popover_window = window.clone();
+        Queue::main().exec_async(move || match popover_window.ns_window() {
+            Ok(ns_window_ptr) => unsafe {
+                let Some(ns_window) =
+                    objc2::rc::Retained::retain(ns_window_ptr as *mut objc2_app_kit::NSWindow)
+                else {
+                    eprintln!("[Pake] Failed to retain the macOS window for popover behavior.");
+                    return;
+                };
+                let mut behavior = ns_window.collectionBehavior();
+                behavior.remove(
+                    objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces
+                        | objc2_app_kit::NSWindowCollectionBehavior::FullScreenPrimary
+                        | objc2_app_kit::NSWindowCollectionBehavior::FullScreenNone,
+                );
+                behavior.insert(
+                    objc2_app_kit::NSWindowCollectionBehavior::MoveToActiveSpace
+                        | objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary,
+                );
+                // Stationary keeps the popover out of Show Desktop: on macOS 14 and
+                // later a click on the wallpaper (on by default) pushes every window
+                // to the screen edge, and the hidden popover stayed there, so the
+                // next tray click opened it above the screen.
+                behavior.insert(objc2_app_kit::NSWindowCollectionBehavior::Stationary);
+                ns_window.setCollectionBehavior(behavior);
+            },
+            Err(error) => {
+                eprintln!("[Pake] Failed to access the macOS window for popover behavior: {error}");
             }
         });
     }
