@@ -15,6 +15,7 @@
     "allow-set-zoom",
     "allow-webview-navigate",
     "allow-set-title-bar-color",
+    "allow-titlebar-double-click",
     "allow-quit-app",
     "allow-reveal-download",
     "opener:allow-open-url",

@@ -4,12 +4,22 @@ import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 
 function createElement(tagName = "div") {
+  const listeners = {};
   return {
     tagName: tagName.toUpperCase(),
     style: {},
     children: [],
     isContentEditable: false,
-    addEventListener: () => {},
+    _listeners: listeners,
+    addEventListener(type, handler) {
+      listeners[type] = listeners[type] || [];
+      listeners[type].push(handler);
+    },
+    dispatchEvent(event) {
+      for (const handler of listeners[event.type] || []) {
+        handler(event);
+      }
+    },
     appendChild(child) {
       this.children.push(child);
       return child;
@@ -646,5 +656,31 @@ describe("event fullscreen shortcuts", () => {
     expect(
       macWithTitleBarFlag.document.getElementById("pake-top-dom"),
     ).not.toBeNull();
+  });
+
+  it("uses native titlebar double-click on macOS and fullscreen toggle elsewhere", async () => {
+    const macContext = loadEventHelpers({
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15",
+      platform: "MacIntel",
+      hideTitleBar: true,
+    });
+    const macTopDom = macContext.document.getElementById("pake-top-dom");
+    macTopDom.dispatchEvent({ type: "dblclick" });
+    await Promise.resolve();
+    expect(macContext.invokeCalls).toContain("titlebar_double_click");
+    expect(macContext.fullscreenCalls).toEqual([]);
+
+    const winContext = loadEventHelpers({
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      platform: "Win32",
+      hideWindowDecorations: true,
+    });
+    const winTopDom = winContext.document.getElementById("pake-top-dom");
+    winTopDom.dispatchEvent({ type: "dblclick" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(winContext.invokeCalls).not.toContain("titlebar_double_click");
+    expect(winContext.fullscreenCalls).toEqual([true]);
   });
 });

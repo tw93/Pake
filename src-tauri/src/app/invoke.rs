@@ -1488,6 +1488,18 @@ pub fn webview_navigate(window: WebviewWindow, action: String) -> Result<(), Str
     }
 }
 
+#[command]
+pub fn titlebar_double_click(window: WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        crate::app::title_bar::perform_double_click_action(&window);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window;
+    }
+}
+
 /// Shows the last finished download in the file manager, for a click on its toast.
 #[command]
 pub fn reveal_download(app: AppHandle) -> Result<(), String> {

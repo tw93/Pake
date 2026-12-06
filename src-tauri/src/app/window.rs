@@ -1766,6 +1766,11 @@ fn build_window(
         crate::app::nav_buttons::install(app, &window);
     }
 
+    #[cfg(target_os = "macos")]
+    if window_config.title_bar_follows_page() {
+        crate::app::title_bar::install_transparent_double_click(app);
+    }
+
     // A shared identifier alone leaves each NSWindow in automatic mode.
     // Prefer tabs only for Cmd+N clones so they join the main window's tab
     // group. The main window stays bar-less until another tab exists, while

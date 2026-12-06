@@ -31,4 +31,5 @@ pub mod script_dialogs;
 pub mod setup;
 #[cfg(target_os = "macos")]
 pub mod tab_bar;
+pub mod title_bar;
 pub mod window;

@@ -831,7 +831,11 @@ document.addEventListener("DOMContentLoaded", () => {
       });
 
       domEl.addEventListener("dblclick", () => {
-        toggleNativeFullscreen(appWindow);
+        if (/mac/i.test(getDesktopPlatform())) {
+          invoke("titlebar_double_click").catch(() => {});
+        } else {
+          toggleNativeFullscreen(appWindow);
+        }
       });
     }
 
