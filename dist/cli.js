@@ -112,6 +112,7 @@ var devDependencies = {
 };
 var pnpm = {
 	overrides: {
+		"cross-spawn": "^7.1.0",
 		sharp: "^0.35.5",
 		"@img/sharp-libvips-darwin-arm64": "1.3.4",
 		tmp: "0.2.7"
