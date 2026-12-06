@@ -219,10 +219,18 @@ impl PakeConfig {
                 .port()
                 .map(|port| format!(":{port}"))
                 .unwrap_or_default();
-            let origin = format!("{}://{}{}/*", url.scheme(), host.replace(':', "\\:"), port);
-            origin.parse::<RemoteUrlPattern>()?;
-            if !origins.contains(&origin) {
-                origins.push(origin);
+            let push_origin =
+                |origins: &mut Vec<String>, h: &str| -> Result<(), Box<dyn std::error::Error>> {
+                    let origin = format!("{}://{}{}/*", url.scheme(), h.replace(':', "\\:"), port);
+                    origin.parse::<RemoteUrlPattern>()?;
+                    if !origins.contains(&origin) {
+                        origins.push(origin);
+                    }
+                    Ok(())
+                };
+            push_origin(&mut origins, host)?;
+            if let Some(alias) = apex_www_alias(host) {
+                push_origin(&mut origins, &alias)?;
             }
         }
         if origins.is_empty() {
@@ -238,6 +246,35 @@ impl PakeConfig {
         capability.remote = Some(CapabilityRemote { urls: origins });
         Ok(Some(RemoteCapability(capability)))
     }
+}
+
+/// Returns the `www.<apex>` or `<apex>` companion host ONLY when `host` is an
+/// ICANN-registrable apex domain (e.g. `facebook.com` <-> `www.facebook.com`,
+/// `bbc.co.uk` <-> `www.bbc.co.uk`). Private multi-tenant suffixes (`github.io`),
+/// arbitrary subdomains (`sub.example.com`), loopback/localhost, and IP literals
+/// return `None` so remote IPC never widens across untrusted tenants.
+fn apex_www_alias(host: &str) -> Option<String> {
+    if host.is_empty()
+        || host.starts_with('[')
+        || host.ends_with('.')
+        || host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return None;
+    }
+    let is_icann_apex = |candidate: &str| -> bool {
+        psl::domain(candidate.as_bytes()).is_some_and(|domain| {
+            domain.as_bytes() == candidate.as_bytes()
+                && domain.suffix().typ() == Some(psl::Type::Icann)
+        })
+    };
+    if let Some(apex) = host.strip_prefix("www.") {
+        if is_icann_apex(apex) {
+            return Some(apex.to_owned());
+        }
+    } else if is_icann_apex(host) {
+        return Some(format!("www.{host}"));
+    }
+    None
 }
 
 pub struct RemoteCapability(Capability);
@@ -530,8 +567,74 @@ mod tests {
         local.url_type = "local".into();
         config.windows.push(local);
         let remote = config.remote_capability().unwrap().unwrap();
-        assert_eq!(remote.0.remote.unwrap().urls, vec!["https://example.com/*"]);
+        assert_eq!(
+            remote.0.remote.unwrap().urls,
+            vec!["https://example.com/*", "https://www.example.com/*"]
+        );
         assert!(!remote.0.local);
+    }
+
+    #[test]
+    fn remote_ipc_pairs_icann_apex_and_www_origins_only() {
+        let apex_acl = resolve(&config_for("https://facebook.com/me"));
+        assert!(allows(
+            &apex_acl,
+            "plugin:opener|open_url",
+            "pake",
+            Some("https://www.facebook.com/friends")
+        ));
+        assert!(allows(
+            &apex_acl,
+            "plugin:opener|open_url",
+            "pake",
+            Some("https://facebook.com/me")
+        ));
+        for denied in [
+            "https://sub.facebook.com/",
+            "http://www.facebook.com/",
+            "https://www.facebook.com:8443/",
+            "https://facebook.com.evil.com/",
+        ] {
+            assert!(!allows(
+                &apex_acl,
+                "plugin:opener|open_url",
+                "pake",
+                Some(denied)
+            ));
+        }
+
+        let www_acl = resolve(&config_for("https://www.bbc.co.uk/news"));
+        assert!(allows(
+            &www_acl,
+            "plugin:opener|open_url",
+            "pake",
+            Some("https://bbc.co.uk/")
+        ));
+        assert!(!allows(
+            &www_acl,
+            "plugin:opener|open_url",
+            "pake",
+            Some("https://sub.bbc.co.uk/")
+        ));
+
+        // Private multi-tenant suffixes (github.io) and non-apex subdomains must not widen.
+        let gh_pages = config_for("https://user.github.io/site")
+            .remote_capability()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            gh_pages.0.remote.unwrap().urls,
+            vec!["https://user.github.io/*"]
+        );
+
+        let sub = config_for("https://app.example.com/")
+            .remote_capability()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            sub.0.remote.unwrap().urls,
+            vec!["https://app.example.com/*"]
+        );
     }
 
     #[test]
