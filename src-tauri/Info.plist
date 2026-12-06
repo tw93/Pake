@@ -7,6 +7,8 @@
     <string>Request microphone access</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Request location access</string>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
     <key>NSAppTransportSecurity</key>
     <dict>
       <key>NSAllowsArbitraryLoads</key>
