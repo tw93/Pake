@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "pake"
-version = "3.21.0"
+version = "3.22.0"
 dependencies = [
  "adblock",
  "base64 0.23.1",
