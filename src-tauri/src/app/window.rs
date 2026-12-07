@@ -1769,6 +1769,7 @@ fn build_window(
     #[cfg(target_os = "macos")]
     if window_config.title_bar_follows_page() {
         crate::app::title_bar::install_transparent_double_click(app);
+        crate::app::title_bar::install_transparent_drag_guard(&window);
     }
 
     // A shared identifier alone leaves each NSWindow in automatic mode.

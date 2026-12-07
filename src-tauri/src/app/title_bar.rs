@@ -1,14 +1,19 @@
-//! macOS title-bar double-click handling.
+//! macOS title-bar double-click and drag handling.
 //!
 //! When a window uses `TitleBarStyle::Transparent` (`titlebarAppearsTransparent = true`
-//! without `FullSizeContentView`), AppKit on macOS 26/27 routes title-bar hit tests to
-//! `NSThemeFrame` instead of `NSTitlebarView`, so the built-in title-bar double-click
-//! Zoom/Minimize gesture stops firing. And when `hide_title_bar` is enabled, the
-//! injected `#pake-top-dom` strip intercepts double-clicks before AppKit sees them.
-//!
-//! Both paths share `perform_double_click_action`, which reads macOS's own
-//! `AppleActionOnDoubleClick` preference (`Maximize`/`Fill`, `Minimize`, or `None`)
-//! and dispatches the matching native `NSWindow` action.
+//! without `FullSizeContentView`), AppKit on macOS 26/27 has two regressions:
+//! 1. Title-bar hit tests land on `NSThemeFrame` instead of `NSTitlebarView`, so the
+//!    built-in title-bar double-click Zoom/Minimize gesture stops firing. Under
+//!    `hide_title_bar`, the injected `#pake-top-dom` strip intercepts double-clicks
+//!    before AppKit sees them. Both paths share `perform_double_click_action`, which
+//!    honors `AppleActionOnDoubleClick` (`Maximize`/`Fill`, `Minimize`, or `None`).
+//! 2. WindowServer registers a server-side drag region for the 32pt title-bar strip,
+//!    yet AppKit's `-[NSWindow _shouldStartWindowDragForEvent:]` also sees
+//!    `titlebarAppearsTransparent == true` and calls `performWindowDragWithEvent:` on
+//!    the same `leftMouseDown`. Running both drags together causes cumulative pointer
+//!    drift across display boundaries (#1454). `install_transparent_drag_guard` skips
+//!    the redundant client-side `performWindowDragWithEvent:` inside that strip so
+//!    WindowServer handles the drag alone.
 
 /// Native action mapped from macOS `AppleActionOnDoubleClick`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,23 +40,52 @@ pub fn is_in_title_bar_strip(point_y: f64, content_max_y: f64, frame_height: f64
     point_y >= content_max_y && point_y <= frame_height && frame_height > content_max_y
 }
 
+/// True when AppKit's `performWindowDragWithEvent:` duplicates WindowServer's
+/// server-side drag for a `TitleBarStyle::Transparent` (non-overlay) title bar.
+/// Overlay windows (`FullSizeContentView`) let the WKWebView occupy the top
+/// strip, leaving no server-side drag region, so `#pake-top-dom`'s explicit
+/// `startDragging()` must continue to reach `performWindowDragWithEvent:`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn should_skip_redundant_title_bar_drag(
+    titlebar_appears_transparent: bool,
+    is_full_size_content_view: bool,
+    point_y: f64,
+    content_max_y: f64,
+    frame_height: f64,
+) -> bool {
+    titlebar_appears_transparent
+        && !is_full_size_content_view
+        && is_in_title_bar_strip(point_y, content_max_y, frame_height)
+}
+
+/// ObjC type encoding for `void performWindowDragWithEvent:(NSEvent *)event`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+const PERFORM_DRAG_TYPES: &[u8] = b"v@:@\0";
+
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{is_in_title_bar_strip, parse_double_click_action, DoubleClickAction};
+    use super::{
+        is_in_title_bar_strip, parse_double_click_action, should_skip_redundant_title_bar_drag,
+        DoubleClickAction, PERFORM_DRAG_TYPES,
+    };
     use block2::RcBlock;
     use dispatch::Queue;
+    use objc2::ffi::{class_addMethod, method_getImplementation, method_setImplementation};
     use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{class, msg_send, sel, ClassType};
     use objc2_app_kit::{NSEvent, NSEventMask, NSView, NSWindow, NSWindowStyleMask};
     use objc2_foundation::{NSPoint, NSRect, NSString, NSUserDefaults};
-    use std::ffi::c_void;
+    use std::ffi::{c_char, c_void};
     use std::ptr::NonNull;
     use std::sync::OnceLock;
     use tauri::{AppHandle, Manager, WebviewWindow};
 
+    type PerformDragFn = unsafe extern "C" fn(*mut AnyObject, Sel, *mut NSEvent);
+
     static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
     static MONITOR_INSTALLED: OnceLock<()> = OnceLock::new();
+    static ORIGINAL_PERFORM_DRAG: OnceLock<PerformDragFn> = OnceLock::new();
 
     fn configured_action() -> DoubleClickAction {
         let key = NSString::from_str("AppleActionOnDoubleClick");
@@ -182,14 +216,100 @@ mod macos {
             }
         });
     }
+
+    unsafe extern "C" fn guarded_perform_window_drag(
+        this: *mut AnyObject,
+        cmd: Sel,
+        event: *mut NSEvent,
+    ) {
+        if !this.is_null() && !event.is_null() {
+            let ns_window = &*(this as *const NSWindow);
+            let ns_event = &*event;
+            let frame = ns_window.frame();
+            let content_layout = ns_window.contentLayoutRect();
+            let content_max_y = content_layout.origin.y + content_layout.size.height;
+            if should_skip_redundant_title_bar_drag(
+                ns_window.titlebarAppearsTransparent(),
+                ns_window
+                    .styleMask()
+                    .contains(NSWindowStyleMask::FullSizeContentView),
+                ns_event.locationInWindow().y,
+                content_max_y,
+                frame.size.height,
+            ) {
+                return;
+            }
+        }
+        if let Some(orig) = ORIGINAL_PERFORM_DRAG.get() {
+            orig(this, cmd, event);
+        }
+    }
+
+    /// Guards `performWindowDragWithEvent:` on Tauri's window subclass so
+    /// transparent non-overlay title-bar clicks do not start a second drag
+    /// session alongside WindowServer's server-side title-bar drag.
+    pub fn install_transparent_drag_guard(window: &WebviewWindow) {
+        if ORIGINAL_PERFORM_DRAG.get().is_some() {
+            return;
+        }
+        let window = window.clone();
+        Queue::main().exec_async(move || {
+            if ORIGINAL_PERFORM_DRAG.get().is_some() {
+                return;
+            }
+            let Ok(ns_window_ptr) = window.ns_window() else {
+                return;
+            };
+            unsafe {
+                let object = &*(ns_window_ptr as *const AnyObject);
+                // Resolve `[window class]` rather than `object_getClass` so KVO's
+                // dynamic `NSKVONotifying_` subclass does not mask the real window class.
+                let class_ptr: *const AnyClass = msg_send![object, class];
+                if class_ptr.is_null() {
+                    return;
+                }
+                let class = &*class_ptr;
+                // Only patch the framework's subclass (e.g. TaoWindow), never NSWindow itself.
+                if std::ptr::eq(class, NSWindow::class()) {
+                    return;
+                }
+                let selector = sel!(performWindowDragWithEvent:);
+                let Some(method) = class.instance_method(selector) else {
+                    return;
+                };
+                let existing_imp = method_getImplementation(method);
+                let existing_fn: PerformDragFn = std::mem::transmute(existing_imp);
+                let new_imp: Imp =
+                    std::mem::transmute::<PerformDragFn, Imp>(guarded_perform_window_drag);
+                if ORIGINAL_PERFORM_DRAG.set(existing_fn).is_err() {
+                    return;
+                }
+                let added = class_addMethod(
+                    class_ptr as *mut AnyClass,
+                    selector,
+                    new_imp,
+                    PERFORM_DRAG_TYPES.as_ptr() as *const c_char,
+                );
+                if !added.as_bool() {
+                    let prev_imp = method_setImplementation(method as *const _ as *mut _, new_imp);
+                    let _ = prev_imp;
+                }
+            }
+        });
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub use macos::{install_transparent_double_click, perform_double_click_action};
+pub use macos::{
+    install_transparent_double_click, install_transparent_drag_guard, perform_double_click_action,
+};
 
 #[cfg(test)]
 mod tests {
-    use super::{is_in_title_bar_strip, parse_double_click_action, DoubleClickAction};
+    use super::{
+        is_in_title_bar_strip, parse_double_click_action, should_skip_redundant_title_bar_drag,
+        DoubleClickAction, PERFORM_DRAG_TYPES,
+    };
 
     #[test]
     fn parses_macos_titlebar_double_click_preferences() {
@@ -225,5 +345,35 @@ mod tests {
         assert!(!is_in_title_bar_strip(599.5, 600.0, 632.0));
         assert!(!is_in_title_bar_strip(633.0, 600.0, 632.0));
         assert!(!is_in_title_bar_strip(600.0, 600.0, 600.0));
+    }
+
+    #[test]
+    fn skips_redundant_perform_drag_only_in_transparent_non_overlay_title_bar() {
+        // Transparent non-overlay window (TitleBarStyle::Transparent): 600pt content + 32pt bar.
+        assert!(should_skip_redundant_title_bar_drag(
+            true, false, 618.0, 600.0, 632.0
+        ));
+        // Below the title-bar strip (content area): never skip.
+        assert!(!should_skip_redundant_title_bar_drag(
+            true, false, 580.0, 600.0, 632.0
+        ));
+        // Overlay window (hide_title_bar / FullSizeContentView): WKWebView clears the
+        // server-side drag region, so explicit startDragging() must keep working.
+        assert!(!should_skip_redundant_title_bar_drag(
+            true, true, 586.0, 568.0, 600.0
+        ));
+        // Opaque native title bar: AppKit does not double-fire performWindowDragWithEvent:.
+        assert!(!should_skip_redundant_title_bar_drag(
+            false, false, 618.0, 600.0, 632.0
+        ));
+        // Zero-height title bar: never skip.
+        assert!(!should_skip_redundant_title_bar_drag(
+            true, false, 600.0, 600.0, 600.0
+        ));
+    }
+
+    #[test]
+    fn perform_drag_encoding_matches_one_object_argument() {
+        assert_eq!(PERFORM_DRAG_TYPES, b"v@:@\0");
     }
 }
