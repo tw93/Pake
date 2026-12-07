@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1.4
-# Cargo build stage - Updated to latest Rust for edition2024 support
-FROM rust:latest AS base
+# Pin the base image to match rust-toolchain.toml so Docker builds do not
+# re-pull a moving tag or download a second toolchain on every cache miss.
+FROM rust:1.95.0-bookworm AS base
 
-# Update Rust to ensure we have the latest version with edition2024 support
-RUN rustup update stable && rustup default stable
-
-# Verify Rust version supports edition2024
+# Verify Rust version
 RUN rustc --version && cargo --version
 
 # Install Rust dependencies
@@ -21,26 +19,31 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # Set PKG_CONFIG_PATH for GLib detection
 ENV PKG_CONFIG_PATH=/usr/lib/pkgconfig:/usr/share/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig
 
-# Verify Rust version
-RUN rustc --version && echo "Rust version verified"
-
 # Share the system toolchain layer between compilation and the final image.
 FROM base AS cargo-builder
-# Only what the Rust build reads, so a change elsewhere (docs, CLI sources,
-# the contributors image) keeps the compiled dependency layer cached.
-# frontendDist points at ../dist, which only has to exist here.
+# Pre-compile all third-party crates with the exact panic strategy and feature
+# set the Linux CLI passes at runtime (CARGO_PROFILE_RELEASE_PANIC=abort and
+# --features cli-build). That keeps the dependency layer cached across src-tauri
+# edits and lets runtime `pake` builds reuse target/release/deps instead of
+# recompiling 400+ crates from scratch.
 COPY rust-toolchain.toml /pake/
-COPY src-tauri /pake/src-tauri
-RUN mkdir -p /pake/dist
+COPY src-tauri/Cargo.toml src-tauri/Cargo.lock /pake/src-tauri/
+RUN mkdir -p /pake/dist /pake/src-tauri/src && \
+    printf '' > /pake/src-tauri/src/lib.rs && \
+    printf 'fn main() {}\n' > /pake/src-tauri/src/main.rs && \
+    printf 'fn main() {}\n' > /pake/src-tauri/build.rs
 WORKDIR /pake/src-tauri
-# Build cargo packages and store cache
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo fetch && \
-    cargo build --release && \
-    mkdir -p /cargo-cache && \
+    CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --features cli-build && \
+    rm -rf src build.rs target/release/pake target/release/deps/pake-* target/release/deps/libapp_lib* target/release/build/pake-*
+
+# Compile the real crate against the warm dependency layer and snapshot cargo caches.
+COPY src-tauri /pake/src-tauri
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --features cli-build && \
+    mkdir -p /cargo-cache/git && \
     cp -R /usr/local/cargo/registry /cargo-cache/ && \
-    ([ -d "/usr/local/cargo/git" ] && cp -R /usr/local/cargo/git /cargo-cache/ || mkdir -p /usr/local/cargo/git) && \
-    cp -R /usr/local/cargo/git /cargo-cache/
+    ([ -d "/usr/local/cargo/git" ] && cp -R /usr/local/cargo/git /cargo-cache/ || true)
 # Verify the content of /cargo-cache && clean unnecessary files
 RUN ls -la /cargo-cache/registry && ls -la /cargo-cache/git && rm -rfd /cargo-cache/registry/src
 

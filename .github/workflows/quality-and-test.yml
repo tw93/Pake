@@ -22,7 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded PR runs; never cancel main pushes so every commit keeps its run.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -172,12 +173,19 @@ jobs:
         with:
           mode: build
 
+      - name: Build CLI
+        run: pnpm run cli:build
+
+      # CLI Fast Validation already ran unit, integration and builder suites on
+      # the same four OSes; run only the real Tauri build and release workflow
+      # tests here to avoid duplicating Vitest and integration checks.
       - name: Run Full Test Suite (with real build)
-        run: pnpm test
+        run: node tests/index.js --no-unit --no-integration --no-builder
         timeout-minutes: 30
         env:
           CI: true
           NODE_ENV: test
+          PAKE_CREATE_APP: "1"
 
   docker-validation:
     name: Docker Build and Packaging
