@@ -16,6 +16,7 @@
 //!    WindowServer handles the drag alone.
 
 /// Native action mapped from macOS `AppleActionOnDoubleClick`.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DoubleClickAction {
     Zoom,
@@ -25,6 +26,7 @@ pub enum DoubleClickAction {
 
 /// Maps `NSUserDefaults`'s `AppleActionOnDoubleClick` value to the native action.
 /// macOS defaults to Zoom/Fill when the key is unset.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub fn parse_double_click_action(value: Option<&str>) -> DoubleClickAction {
     match value.map(str::trim) {
         Some("None") => DoubleClickAction::None,
