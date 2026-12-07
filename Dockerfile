@@ -35,15 +35,15 @@ RUN mkdir -p /pake/dist /pake/src-tauri/src && \
 WORKDIR /pake/src-tauri
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --features cli-build && \
-    rm -rf src build.rs target/release/pake target/release/deps/pake-* target/release/deps/libapp_lib* target/release/build/pake-*
-
-# Compile the real crate against the warm dependency layer and snapshot cargo caches.
-COPY src-tauri /pake/src-tauri
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    CARGO_PROFILE_RELEASE_PANIC=abort cargo build --release --features cli-build && \
     mkdir -p /cargo-cache/git && \
     cp -R /usr/local/cargo/registry /cargo-cache/ && \
-    ([ -d "/usr/local/cargo/git" ] && cp -R /usr/local/cargo/git /cargo-cache/ || true)
+    ([ -d "/usr/local/cargo/git" ] && cp -R /usr/local/cargo/git /cargo-cache/ || true) && \
+    rm -rf src build.rs target/release/pake target/release/deps/pake-* target/release/deps/libapp_lib* target/release/build/pake-*
+
+# Overlay the real crate sources over the precompiled dependency target dir.
+# Runtime `pake` builds always compile `pake` itself with generated .pake/*.json
+# while reusing every precompiled dependency in target/release/deps.
+COPY src-tauri /pake/src-tauri
 # Verify the content of /cargo-cache && clean unnecessary files
 RUN ls -la /cargo-cache/registry && ls -la /cargo-cache/git && rm -rfd /cargo-cache/registry/src
 
