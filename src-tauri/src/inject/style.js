@@ -70,6 +70,12 @@
       },
       {
         hosts: ["excalidraw.com"],
+        content: `
+        html:not(.dark) body,
+        .excalidraw.excalidraw-container {
+          background-color: var(--default-bg-color, #fff);
+        }
+      `,
         immersive: `
         #root > .excalidraw-app> .excalidraw-container .App-menu.App-menu_top{
           margin-top: 15px;

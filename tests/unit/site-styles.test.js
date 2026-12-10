@@ -95,6 +95,19 @@ describe("site styles", () => {
     expect(injectedStyles("notnotion.so").immersive).not.toContain(
       ".notion-sidebar",
     );
+    expect(injectedStyles("notexcalidraw.com").content).not.toContain(
+      ".excalidraw-container",
+    );
+  });
+
+  it("paints excalidraw's theme background so the transparent title bar matches light mode", () => {
+    const { content, immersive } = injectedStyles("excalidraw.com");
+    expect(content).toContain("html:not(.dark) body");
+    expect(content).toContain(".excalidraw.excalidraw-container");
+    expect(content).toContain(
+      "background-color: var(--default-bg-color, #fff);",
+    );
+    expect(immersive).toContain(".App-menu.App-menu_top");
   });
 
   it("keeps site immersive spacing to the macOS hidden title bar", () => {
