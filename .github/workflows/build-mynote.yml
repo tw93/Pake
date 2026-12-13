@@ -1,0 +1,40 @@
+name: Build mynote macOS (note.zxy521.eu.org)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-mynote.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: mynote (macOS)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Node.js Environment
+        uses: ./.github/actions/setup-env
+        with:
+          mode: build
+
+      - name: Build CLI
+        run: pnpm run cli:build
+
+      - name: Build App (macOS)
+        timeout-minutes: 25
+        shell: bash
+        run: |
+          node dist/cli.js "https://note.zxy521.eu.org" --name "mynote" --width 1200 --height 780
+
+      - name: Upload DMG (macOS)
+        uses: actions/upload-artifact@v6
+        with:
+          name: mynote-macOS
+          path: mynote.dmg
+          retention-days: 3
