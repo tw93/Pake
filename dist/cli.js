@@ -2665,7 +2665,7 @@ class LinuxBuilder extends BaseBuilder {
         this.compiled = false;
         const target = options.targets || 'deb';
         if (target.includes('-arm64')) {
-            this.buildFormat = target.replace('-arm64', '');
+            this.buildFormat = target.replace(/-arm64/g, '');
             this.buildArch = 'arm64';
         }
         else {

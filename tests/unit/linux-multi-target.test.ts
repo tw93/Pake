@@ -107,4 +107,9 @@ describe('Linux compile once and independent bundles', () => {
     expect(vi.mocked(shellExec).mock.calls[0][0].args).toContain('build:debug');
     expect(vi.mocked(shellExec).mock.calls[1][0].args).toContain('--debug');
   });
+  it('builds every format when each target carries the -arm64 suffix', async () => {
+    const { b, copy } = fixture('deb-arm64,appimage-arm64');
+    await b.build('https://example.com');
+    expect(copy.mock.calls.map((c) => c[0])).toEqual(['deb', 'appimage']);
+  });
 });

@@ -25,7 +25,7 @@ export default class LinuxBuilder extends BaseBuilder {
 
     const target = options.targets || 'deb';
     if (target.includes('-arm64')) {
-      this.buildFormat = target.replace('-arm64', '');
+      this.buildFormat = target.replace(/-arm64/g, '');
       this.buildArch = 'arm64';
     } else {
       this.buildFormat = target;
