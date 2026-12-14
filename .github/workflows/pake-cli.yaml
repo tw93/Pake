@@ -236,7 +236,6 @@ jobs:
           $args += "--show-system-tray"
           $args += "--hide-on-close"
           $args += "--start-to-tray"
-          $args += "--auto-start"
           $args += "--activation-shortcut", "Alt+Shift+D"
 
           Write-Host "Running: node dist/cli.js $($args -join ' ')"
