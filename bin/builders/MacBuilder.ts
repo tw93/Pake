@@ -1,5 +1,4 @@
 import path from 'path';
-import sharp from 'sharp';
 import { PakeAppOptions } from '@/types';
 import BaseBuilder from './BaseBuilder';
 import { npmDirectory } from '@/utils/dir';
@@ -77,6 +76,7 @@ export default class MacBuilder extends BaseBuilder {
 
     // Tauri uses this PNG for the window icon when the bundle icon is an
     // ICNS or Icon Composer asset. Only change the private build copy.
+    const { default: sharp } = await import('sharp');
     await sharp({
       create: { width: 1, height: 1, channels: 4, background: 'transparent' },
     })

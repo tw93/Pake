@@ -3,7 +3,6 @@ import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
 import path from 'path';
-import sharp from 'sharp';
 import os from 'os';
 import fsExtra from 'fs-extra';
 import prompts from 'prompts';
@@ -2580,6 +2579,7 @@ class MacBuilder extends BaseBuilder {
         }
         // Tauri uses this PNG for the window icon when the bundle icon is an
         // ICNS or Icon Composer asset. Only change the private build copy.
+        const { default: sharp } = await import('sharp');
         await sharp({
             create: { width: 1, height: 1, channels: 4, background: 'transparent' },
         })
