@@ -327,7 +327,7 @@ describe('mergeIcons on darwin', () => {
     await mergeIcons(makeOptions(pkg, name), name, tauriConf, 'darwin', safe);
 
     expect(tauriConf.bundle.icon).toEqual([`icons/${safe}.icns`]);
-    expect(tauriConf.bundle.resources).toEqual([`icons/${safe}.icns`]);
+    expect(tauriConf.bundle.resources).toBeUndefined();
     expect(
       await fsExtra.readFile(
         path.join(root, 'src-tauri/icons', `${safe}.icns`),
@@ -346,7 +346,7 @@ describe('mergeIcons on darwin', () => {
     await mergeIcons(makeOptions(pkg, name), name, tauriConf, 'darwin', safe);
 
     expect(tauriConf.bundle.icon).toEqual([`icons/${safe}.icns`]);
-    expect(tauriConf.bundle.resources).toEqual([`icons/${safe}.icns`]);
+    expect(tauriConf.bundle.resources).toBeUndefined();
     expect(
       await fsExtra.readFile(
         path.join(root, 'src-tauri/icons', `${safe}.icns`),
@@ -355,7 +355,7 @@ describe('mergeIcons on darwin', () => {
     ).toBe('default-icns');
   });
 
-  it('keeps a precompiled Assets.car out of bundle.resources', async () => {
+  it('keeps both Assets.car and .icns out of bundle.resources on macOS', async () => {
     const root = await setupNpmDir();
     const pkg = await makeIconPackage(root);
     const tauriConf = makeTauriConf();
@@ -385,10 +385,10 @@ describe('mergeIcons on darwin', () => {
       'icons/Assets.car',
       `icons/${safe}.icns`,
     ]);
-    expect(tauriConf.bundle.resources).toEqual([`icons/${safe}.icns`]);
+    expect(tauriConf.bundle.resources).toBeUndefined();
   });
 
-  it('keeps a plain .icns icon on the existing path', async () => {
+  it('keeps a plain .icns icon out of bundle.resources on macOS (#1468)', async () => {
     const root = await setupNpmDir();
     const icns = path.join(root, 'custom.icns');
     await fsExtra.writeFile(icns, 'custom-icns');
@@ -399,6 +399,37 @@ describe('mergeIcons on darwin', () => {
     await mergeIcons(makeOptions(icns, name), name, tauriConf, 'darwin', safe);
 
     expect(tauriConf.bundle.icon).toEqual([`icons/${safe}.icns`]);
+    expect(tauriConf.bundle.resources).toBeUndefined();
+  });
+
+  it('still includes custom icon in bundle.resources on Windows and Linux', async () => {
+    const root = await setupNpmDir();
+    const ico = path.join(root, 'custom.ico');
+    const png = path.join(root, 'custom.png');
+    await fsExtra.writeFile(ico, 'custom-ico');
+    await fsExtra.writeFile(png, 'custom-png');
+
+    const winConf = makeTauriConf();
+    await mergeIcons(
+      makeOptions(ico, 'Weekly'),
+      'Weekly',
+      winConf,
+      'win32',
+      'weekly',
+    );
+    expect(winConf.bundle.icon).toEqual(['png/weekly_256.ico']);
+    expect(winConf.bundle.resources).toEqual(['png/weekly_256.ico']);
+
+    const linuxConf = makeTauriConf();
+    await mergeIcons(
+      makeOptions(png, 'Weekly'),
+      'Weekly',
+      linuxConf,
+      'linux',
+      'weekly',
+    );
+    expect(linuxConf.bundle.icon).toEqual(['png/weekly_512.png']);
+    expect(linuxConf.bundle.resources).toEqual(['png/weekly_512.png']);
   });
 
   it('rejects a file named .icon that is not a Composer package', async () => {

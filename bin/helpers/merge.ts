@@ -439,11 +439,9 @@ export async function mergeIcons(
           defaultIcnsPath,
         });
         tauriConf.bundle.icon = bundleIcon;
-        // Assets.car is read from bundle.icon; copying it into resources too
-        // would store it twice. Keep the .icns resource the plain path ships.
-        tauriConf.bundle.resources = bundleIcon.filter((icon) =>
-          icon.endsWith('.icns'),
-        );
+        // On macOS, Tauri copies bundle.icon entries directly into
+        // Contents/Resources/ for CFBundleIconFile / Assets.car, and nothing at
+        // runtime reads Contents/Resources/icons/<app>.icns (#1468).
         composerIconApplied = true;
       }
     } else if (customIconExt !== iconInfo.fileExt) {
@@ -452,7 +450,9 @@ export async function mergeIcons(
       tauriConf.bundle.icon = [iconInfo.defaultIcon];
     } else {
       const iconPath = path.join(npmDirectory, 'src-tauri/', iconInfo.path);
-      tauriConf.bundle.resources = [iconInfo.path];
+      if (platform !== 'darwin') {
+        tauriConf.bundle.resources = [iconInfo.path];
+      }
 
       const absoluteDestPath = path.resolve(iconPath);
       if (resolvedIconPath !== absoluteDestPath) {
