@@ -3,6 +3,7 @@ import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
 import path from 'path';
+import sharp from 'sharp';
 import os from 'os';
 import fsExtra from 'fs-extra';
 import prompts from 'prompts';
@@ -2570,6 +2571,20 @@ class MacBuilder extends BaseBuilder {
             return 'x64';
         }
         return this.resolveTargetArch(this.buildArch);
+    }
+    async prepareBuild(url) {
+        await super.prepareBuild(url);
+        const { bundle, keepBinary, showSystemTray, systemTrayIcon } = this.options;
+        if (bundle === false || keepBinary || (showSystemTray && !systemTrayIcon)) {
+            return;
+        }
+        // Tauri uses this PNG for the window icon when the bundle icon is an
+        // ICNS or Icon Composer asset. Only change the private build copy.
+        await sharp({
+            create: { width: 1, height: 1, channels: 4, background: 'transparent' },
+        })
+            .png()
+            .toFile(path.join(npmDirectory, 'src-tauri', 'icons', 'icon.png'));
     }
     getBuildCommand(packageManager = 'pnpm') {
         const configPath = path.join('src-tauri', '.pake', 'tauri.conf.json');

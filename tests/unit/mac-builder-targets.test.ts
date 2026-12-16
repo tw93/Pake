@@ -8,7 +8,14 @@ vi.mock('@/utils/dir', () => ({
   tauriConfigDirectory: path.join(process.cwd(), 'src-tauri', '.pake'),
 }));
 
+const writeIcon = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock('sharp', () => ({
+  default: () => ({ png: () => ({ toFile: writeIcon }) }),
+}));
+vi.mock('@/helpers/merge', () => ({ mergeConfig: vi.fn() }));
+
 import MacBuilder from '@/builders/MacBuilder';
+import { DEFAULT_PAKE_OPTIONS } from '@/defaults';
 import { PakeAppOptions } from '@/types';
 
 const makeBuilder = (targets?: string) =>
@@ -46,4 +53,63 @@ describe('MacBuilder target selection', () => {
     expect(makeBuilder('intel').getFileName()).toMatch(/_x64$/);
     expect(makeBuilder('universal').getFileName()).toMatch(/_universal$/);
   });
+});
+
+describe('macOS default window icon staging', () => {
+  class TestMacBuilder extends MacBuilder {
+    prepare() {
+      return this.prepareBuild('https://example.com');
+    }
+  }
+
+  beforeEach(() => {
+    writeIcon.mockClear();
+  });
+
+  it.each([
+    {
+      label: 'tray disabled',
+      options: { showSystemTray: false },
+      replace: true,
+    },
+    {
+      label: 'custom tray icon',
+      options: { showSystemTray: true, systemTrayIcon: 'tray.png' },
+      replace: true,
+    },
+    {
+      label: 'default tray icon',
+      options: { showSystemTray: true },
+      replace: false,
+    },
+    {
+      label: 'kept binary',
+      options: {
+        showSystemTray: true,
+        systemTrayIcon: 'tray.png',
+        keepBinary: true,
+      },
+      replace: false,
+    },
+    { label: 'unbundled binary', options: { bundle: false }, replace: false },
+  ])(
+    'stages the fallback PNG for $label only when eligible',
+    async ({ options, replace }) => {
+      const builder = new TestMacBuilder({
+        ...DEFAULT_PAKE_OPTIONS,
+        ...options,
+        name: 'Demo',
+        identifier: 'com.pake.demo',
+      });
+      await builder.prepare();
+
+      if (replace) {
+        expect(writeIcon).toHaveBeenCalledExactlyOnceWith(
+          path.join(process.cwd(), 'src-tauri', 'icons', 'icon.png'),
+        );
+      } else {
+        expect(writeIcon).not.toHaveBeenCalled();
+      }
+    },
+  );
 });

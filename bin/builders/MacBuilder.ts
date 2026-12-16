@@ -1,6 +1,8 @@
 import path from 'path';
+import sharp from 'sharp';
 import { PakeAppOptions } from '@/types';
 import BaseBuilder from './BaseBuilder';
+import { npmDirectory } from '@/utils/dir';
 import type { ShellCommand } from '@/utils/shell';
 
 export default class MacBuilder extends BaseBuilder {
@@ -63,6 +65,23 @@ export default class MacBuilder extends BaseBuilder {
       return 'x64';
     }
     return this.resolveTargetArch(this.buildArch);
+  }
+
+  protected async prepareBuild(url: string) {
+    await super.prepareBuild(url);
+
+    const { bundle, keepBinary, showSystemTray, systemTrayIcon } = this.options;
+    if (bundle === false || keepBinary || (showSystemTray && !systemTrayIcon)) {
+      return;
+    }
+
+    // Tauri uses this PNG for the window icon when the bundle icon is an
+    // ICNS or Icon Composer asset. Only change the private build copy.
+    await sharp({
+      create: { width: 1, height: 1, channels: 4, background: 'transparent' },
+    })
+      .png()
+      .toFile(path.join(npmDirectory, 'src-tauri', 'icons', 'icon.png'));
   }
 
   protected getBuildCommand(packageManager: string = 'pnpm'): ShellCommand {
