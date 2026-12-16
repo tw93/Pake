@@ -61,9 +61,14 @@ test(
         directory,
         "TrayIconProbe.app/Contents/Resources/png/pake-tray-icon/tray.png",
       );
+      assert.ok((await fs.lstat(resource)).isFile());
       assert.deepEqual(await fs.readFile(resource), png);
       const cwd = path.join(directory, "empty");
       await fs.mkdir(cwd);
+      await fs.symlink(
+        "TrayIconProbe.app",
+        path.join(directory, "TrayLink.app"),
+      );
       for (const executable of [
         "TrayIconProbe.app/Contents/MacOS/pake-trayiconprobe",
         "TrayIconProbe-binary",
