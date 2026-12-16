@@ -142,6 +142,9 @@ pub struct PakeConfig {
     pub user_agent: UserAgent,
     pub system_tray: FunctionON,
     pub system_tray_path: String,
+    /// Relative to the Tauri resource directory in macOS CLI-built apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system_tray_resource: Option<String>,
     pub proxy_url: String,
     #[serde(default)]
     pub download_dir: String,

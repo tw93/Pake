@@ -222,6 +222,7 @@ export interface PakeConfig {
   user_agent: PlatformSpecific<string>;
   system_tray: PlatformSpecific<boolean>;
   system_tray_path: string;
+  system_tray_resource?: string;
   proxy_url: string;
   download_dir: string;
   basic_auth: boolean;

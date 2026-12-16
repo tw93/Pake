@@ -620,6 +620,7 @@ pub fn set_system_tray(
     app: &AppHandle,
     show_system_tray: bool,
     tray_icon_path: &str,
+    tray_icon_resource: Option<&str>,
     _init_fullscreen: bool,
     allow_multi_window: bool,
     startup_revealed: Arc<AtomicBool>,
@@ -890,12 +891,28 @@ pub fn set_system_tray(
             }
         });
 
-    let resolved_icon = if tray_icon_path.is_empty() {
-        app.default_window_icon().cloned()
-    } else {
-        tauri::image::Image::from_path(tray_icon_path)
+    let resolved_icon = match tray_icon_resource {
+        // CLI builds can also emit a standalone executable without app resources.
+        Some(resource)
+            if tauri::is_dev()
+                || std::env::current_exe()?
+                    .parent()
+                    .is_some_and(|dir| dir.ends_with("Contents/MacOS")) =>
+        {
+            let path = app
+                .path()
+                .resolve(resource, tauri::path::BaseDirectory::Resource)?;
+            Some(tauri::image::Image::from_path(&path).map_err(|error| {
+                std::io::Error::other(format!(
+                    "Could not load bundled system tray icon {}: {error}",
+                    path.display()
+                ))
+            })?)
+        }
+        _ if tray_icon_path.is_empty() => app.default_window_icon().cloned(),
+        _ => tauri::image::Image::from_path(tray_icon_path)
             .ok()
-            .or_else(|| app.default_window_icon().cloned())
+            .or_else(|| app.default_window_icon().cloned()),
     };
 
     if let Some(icon) = resolved_icon {

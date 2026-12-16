@@ -416,6 +416,8 @@ Display the application in system tray. Default is `false`.
 
 Specify the system tray icon. This is only effective when the system tray is enabled. The icon must be in `.ico` or `.png` format and should be an image with dimensions ranging from 32x32 to 256x256 pixels.
 
+On macOS, Pake validates an explicit icon during the build and reports missing, unreadable, unsupported, or corrupt images as errors. A custom icon is included in the app bundle when the system tray is enabled. An executable run outside its app bundle uses the default tray icon.
+
 ```shell
 --system-tray-icon <path>
 ```
