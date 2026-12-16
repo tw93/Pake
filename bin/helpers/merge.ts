@@ -380,6 +380,53 @@ export async function resolveSystemTrayIconPath(
   }
 }
 
+async function mergeMacOSTrayIcon(
+  options: PakeAppOptions,
+  tauriConf: PakeTauriConfig,
+): Promise<void> {
+  // The packaged app's default uses Tauri's built-in icon.
+  tauriConf.pake.system_tray_path = '';
+  delete tauriConf.pake.system_tray_resource;
+
+  const manifestPath = path.join(tauriConfigDirectory, 'tray-icon.json');
+  const source = options.systemTrayIcon;
+  if (!source) {
+    await fsExtra.outputJSON(manifestPath, null);
+    return;
+  }
+
+  const extension = path.extname(source).toLowerCase();
+  if (extension !== '.png' && extension !== '.ico') {
+    throw new PakeError(
+      `System tray icon "${source}" must be a PNG or ICO file.`,
+      { code: 'INVALID_INPUT' },
+    );
+  }
+
+  const resource = `png/pake-tray-icon/tray${extension}`;
+  const staged = path.join(npmDirectory, 'src-tauri', resource);
+  try {
+    if (!(await fsExtra.stat(source)).isFile()) {
+      throw new Error('expected a regular file');
+    }
+    await fsExtra.ensureDir(path.dirname(staged));
+    await fsExtra.copyFile(source, staged);
+  } catch (error) {
+    throw new PakeError(
+      `Could not read system tray icon "${source}": ${error instanceof Error ? error.message : String(error)}`,
+      { code: 'INVALID_INPUT' },
+    );
+  }
+
+  // Cargo decodes the exact bytes staged for the bundler. The manifest stays
+  // in the build workspace, including the original path used in diagnostics.
+  await fsExtra.outputJSON(manifestPath, { source, resource });
+  if (options.showSystemTray) {
+    (tauriConf.bundle.resources ??= []).push(resource);
+    tauriConf.pake.system_tray_resource = resource;
+  }
+}
+
 export async function mergeIcons(
   options: PakeAppOptions,
   name: string,
@@ -485,16 +532,15 @@ export async function mergeIcons(
     tauriConf.bundle.icon = [iconInfo.defaultIcon];
   }
 
-  // Set tray icon path.
-  const defaultTrayIconPath =
-    platform === 'darwin' ? 'png/icon_512.png' : tauriConf.bundle.icon![0];
-  const trayIconPath = await resolveSystemTrayIconPath(
-    options.systemTrayIcon,
-    defaultTrayIconPath,
-    safeAppName,
-  );
-
-  tauriConf.pake.system_tray_path = trayIconPath;
+  if (platform === 'darwin') {
+    await mergeMacOSTrayIcon(options, tauriConf);
+  } else {
+    tauriConf.pake.system_tray_path = await resolveSystemTrayIconPath(
+      options.systemTrayIcon,
+      tauriConf.bundle.icon![0],
+      safeAppName,
+    );
+  }
   delete tauriConf.app.trayIcon;
 }
 

@@ -648,6 +648,7 @@ pub fn run_app() {
                 app.app_handle(),
                 show_system_tray,
                 &pake_config.system_tray_path,
+                pake_config.system_tray_resource.as_deref(),
                 init_fullscreen,
                 multi_window,
                 startup_window_revealed.clone(),

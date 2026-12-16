@@ -620,6 +620,7 @@ pub fn set_system_tray(
     app: &AppHandle,
     show_system_tray: bool,
     tray_icon_path: &str,
+    tray_icon_resource: Option<&str>,
     _init_fullscreen: bool,
     allow_multi_window: bool,
     startup_revealed: Arc<AtomicBool>,
@@ -890,7 +891,32 @@ pub fn set_system_tray(
             }
         });
 
-    let resolved_icon = if tray_icon_path.is_empty() {
+    let bundled_tray_path = match tray_icon_resource {
+        Some(resource) if tauri::is_dev() => app
+            .path()
+            .resolve(resource, tauri::path::BaseDirectory::Resource)
+            .ok()
+            .filter(|path| path.is_file()),
+        Some(resource) => {
+            // Locate the bundle resources from the executable's real path.
+            let executable = std::env::current_exe()?.canonicalize()?;
+            executable
+                .parent()
+                .filter(|dir| dir.ends_with("Contents/MacOS"))
+                .and_then(|dir| dir.parent())
+                .map(|contents| contents.join("Resources").join(resource))
+        }
+        None => None,
+    };
+    let resolved_icon = if let Some(path) = bundled_tray_path {
+        Some(tauri::image::Image::from_path(&path).map_err(|error| {
+            std::io::Error::other(format!(
+                "Could not load bundled system tray icon {}: {error}",
+                path.display()
+            ))
+        })?)
+    } else if tray_icon_path.is_empty() {
+        // Includes standalone executables, which have no bundle resources.
         app.default_window_icon().cloned()
     } else {
         tauri::image::Image::from_path(tray_icon_path)

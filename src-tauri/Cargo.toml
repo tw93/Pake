@@ -17,6 +17,10 @@ crate-type = ["staticlib", "cdylib", "lib"]
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
 
+[target.'cfg(target_os = "macos")'.build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+serde_json = "1.0.154"
+
 [dependencies]
 serde_json = "1.0.154"
 serde = { version = "1.0.229", features = ["derive"] }
