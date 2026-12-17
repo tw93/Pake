@@ -1,6 +1,19 @@
 fn main() {
     println!("cargo:rerun-if-changed=.pake/pake.json");
     println!("cargo:rerun-if-changed=.pake/tauri.conf.json");
+    if cfg!(feature = "cli-build")
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
+        // Keep Rust-mangled names out of the CLI executable's export trie.
+        // The linker still exports native symbols used by the macOS runtime.
+        let list = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("hide-rust-exports.txt");
+        println!("cargo:rerun-if-changed={}", list.display());
+        println!("cargo:rustc-link-arg-bin=pake=-Wl,-unexported_symbols_list");
+        println!("cargo:rustc-link-arg-bin=pake=-Xlinker");
+        println!("cargo:rustc-link-arg-bin=pake={}", list.display());
+    }
+
     #[cfg(all(target_os = "macos", feature = "cli-build"))]
     validate_macos_tray_icon();
 
