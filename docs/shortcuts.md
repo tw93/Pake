@@ -39,4 +39,4 @@ Every app Pake builds has these shortcuts, on top of the ones the website itself
 
 ## Mouse and trackpad
 
-Double-click the title bar to toggle fullscreen. On Mac, swipe to go back or forward and drag the title bar to move the window; the menu bar also has navigation, zoom and window controls. On Windows and Linux, [`--hide-window-decorations`](cli-usage.md#hide-window-decorations) gives a frameless window with a drag region at the top.
+On Mac, swipe to go back or forward and drag the title bar to move the window; the menu bar also has navigation, zoom and window controls. On Windows and Linux, [`--hide-window-decorations`](cli-usage.md#hide-window-decorations) gives a frameless window with a drag region at the top.

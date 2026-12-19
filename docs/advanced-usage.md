@@ -46,16 +46,9 @@ document.addEventListener("keydown", (e) => {
 
 ### Download Error Notifications
 
-Downloads also report in the window itself: a short message at the bottom right says when a download starts, when it is saved to the download folder, when it fails, and when the download folder cannot be used, then fades after about three seconds. The language follows the system, Chinese or English. Downloads that end on a non-2xx response are reported as failed, not saved.
+The app can show a short message when a download finishes, fails, or cannot use the download folder. Some downloads also show a message when they start. When Pake downloads the file over HTTP itself, unsuccessful responses count as failures and errors appear in the webview console. On Windows, WebView2 can show its own download panel.
 
-When a download fails, Pake shows a notification in Chinese or English based on the browser language. It covers regular HTTP(S), Data URI (base64 encoded files), and Blob URL (dynamically generated files) downloads, uses native OS notifications once permission is granted, and falls back to console logging otherwise. To enable notifications, request permission in your injected JavaScript:
-
-```javascript
-// Request notification permission on app start
-if (window.Notification && Notification.permission === "default") {
-  Notification.requestPermission();
-}
-```
+System notifications are for alerts sent by the page through the Notification API. To check those alerts, allow them in your system settings and in the website’s own settings if it has a notification switch.
 
 ## Container Communication
 

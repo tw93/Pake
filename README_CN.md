@@ -169,7 +169,7 @@
 | <kbd>⌘</kbd> + <kbd>⇧</kbd> + <kbd>⌫</kbd>                | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Del</kbd> | 清除缓存并重启       |
 | <kbd>⌃</kbd> + <kbd>⌘</kbd> + <kbd>F</kbd>                | <kbd>F11</kbd>                                      | 切换原生全屏         |
 
-双击标题栏可以切换全屏，Windows 和 Linux 加上 `--hide-window-decorations` 会得到带顶部拖拽区域的无边框窗口，Mac 支持手势滑动返回与前进，也可以拖动标题栏移动窗口，菜单栏里也有导航、缩放和窗口控制等选项。
+在 Mac 上，双击标题栏按系统设置执行。Windows 和 Linux 加上 `--hide-window-decorations` 会得到带顶部拖拽区域的无边框窗口，Mac 支持手势滑动返回与前进，也可以拖动标题栏移动窗口，菜单栏里也有导航、缩放和窗口控制等选项。
 
 </details>
 

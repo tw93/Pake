@@ -39,4 +39,4 @@ Pake 打包出来的每个应用都带下面这些快捷键，网站自己定义
 
 ## 鼠标和触控板
 
-双击标题栏可以切换全屏。Mac 上可以用手势滑动返回和前进，拖动标题栏移动窗口，菜单栏里也有导航、缩放和窗口控制。Windows 和 Linux 上加 [`--hide-window-decorations`](cli-usage_CN.md#hide-window-decorations) 会得到无边框窗口，顶部留一块拖拽区域。
+Mac 上可以用手势滑动返回和前进，拖动标题栏移动窗口，菜单栏里也有导航、缩放和窗口控制。Windows 和 Linux 上加 [`--hide-window-decorations`](cli-usage_CN.md#hide-window-decorations) 会得到无边框窗口，顶部留一块拖拽区域。

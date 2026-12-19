@@ -46,16 +46,9 @@ document.addEventListener("keydown", (e) => {
 
 ### 下载失败通知
 
-下载状态也会直接显示在窗口里，右下角会弹出一条短提示，告诉你开始下载、已保存到下载目录、下载失败或者下载目录无法使用，大约三秒后淡出，语言跟着系统走，中文或英文。服务器返回非 2xx 状态的下载会提示失败，不会当成成功保存。
+下载完成、失败或无法使用下载文件夹时，窗口可能会显示短提示。有些下载开始时也会有提示。Pake 自己通过 HTTP 下载文件时，服务器返回非成功状态就算失败，错误会记在网页视图的控制台里。Windows 上的 WebView2 可以显示自己的下载面板。
 
-下载失败时 Pake 会弹出通知，语言自动匹配系统与浏览器（中文或英文），覆盖常规 HTTP(S)、Data URI（base64 编码文件）和 Blob URL（动态生成的文件）下载，授予通知权限后使用原生系统通知，没有权限时降级到控制台日志。要启用通知，在注入的 JavaScript 中请求权限：
-
-```javascript
-// 在应用启动时请求通知权限
-if (window.Notification && Notification.permission === "default") {
-  Notification.requestPermission();
-}
-```
+系统通知用于网页通过 Notification API 发出的提醒。检查这些通知时，先看系统通知设置，再看网站自己有没有通知开关。
 
 ## 容器通信
 
