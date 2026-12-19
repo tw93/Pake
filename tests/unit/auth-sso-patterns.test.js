@@ -40,6 +40,12 @@ describe("auth SSO patterns", () => {
   it("still matches the original OAuth providers", () => {
     expect(isAuthLink("https://accounts.google.com/o/oauth2/auth")).toBe(true);
     expect(isAuthLink("https://login.microsoftonline.com/common")).toBe(true);
+    expect(isAuthLink("https://login.live.com/oauth20_authorize.srf")).toBe(
+      true,
+    );
+    expect(
+      isAuthLink("https://login.windows.net/common/oauth2/authorize"),
+    ).toBe(true);
   });
 
   it("does not flag ordinary application URLs", () => {
@@ -80,6 +86,7 @@ describe("auth SSO patterns", () => {
     "https://outside.example/authorize-your-team",
     "https://accounts.google.com.evil.test/article",
     "https://notaccounts.google.com/article",
+    "https://login.live.com.evil.test/article",
   ])(
     "does not infer authentication from ordinary external content: %s",
     (url) => {
@@ -96,6 +103,9 @@ describe("auth SSO patterns", () => {
     "https://example.com/tenant/oauth/authorize",
     "https://example.com/login?next=/dashboard",
     "https://example.com/signin/",
+    "https://example.com/sign-in",
+    "https://example.com/log-in?next=/home",
+    "https://tenant.clerk.accounts.dev/sign-in?redirect_url=https%3A%2F%2Fexample.com%2Fapp",
     "https://example.com/oauth/authorize",
     "https://example.com/api/auth/signin/google",
     "https://accounts.google.co.uk/ServiceLogin",
@@ -126,6 +136,9 @@ describe("auth SSO patterns", () => {
     "https://www.facebook.com/dialog/share?app_id=1&href=https%3A%2F%2Fnews.test%2F",
     "https://service.example/auth/verify?token=abc",
     "https://service.example/login?next=/settings",
+    "https://service.example/sign-in?next=/settings",
+    "https://service.example/log-in",
+    "https://tenant.clerk.accounts.dev/sign-in",
     "https://service.example/signin?email=reader%40example.org",
     "https://service.example/oauth/authorize?return=https%3A%2F%2Fother.example%2F",
   ])(

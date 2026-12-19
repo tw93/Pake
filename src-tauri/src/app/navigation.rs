@@ -67,6 +67,158 @@ pub fn navigate_home(window: &WebviewWindow) {
     }
 }
 
+/// Parse user-entered text for the in-app "Open URL..." flow.
+/// Accepts only `http://` and `https://` targets; bare `host[:port][/path]`
+/// input defaults to `https://`. Explicitly rejects `javascript:`, `file:`,
+/// `tauri:`, `data:`, and other non-web schemes.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn parse_open_url(input: &str) -> Option<tauri::Url> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+
+    if trimmed.contains("://") {
+        let url = tauri::Url::parse(trimmed).ok()?;
+        return (matches!(url.scheme(), "http" | "https") && url.host_str().is_some())
+            .then_some(url);
+    }
+
+    // Reject explicit non-http schemes without `://` such as `javascript:alert(1)`,
+    // `file:/etc/passwd`, or `data:text/html,hi`, while allowing `localhost:3000`
+    // and `[::1]:8080`.
+    let authority_end = trimmed.find(['/', '?', '#']).unwrap_or(trimmed.len());
+    let authority = &trimmed[..authority_end];
+    if !authority.starts_with('[') {
+        if let Some((_, after_colon)) = authority.split_once(':') {
+            if after_colon.is_empty() || !after_colon.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+        }
+    }
+
+    let url = tauri::Url::parse(&format!("https://{trimmed}")).ok()?;
+    let host = url.host_str()?;
+    let looks_like_host =
+        host.eq_ignore_ascii_case("localhost") || host.contains('.') || host.starts_with('[');
+    looks_like_host.then_some(url)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn open_url_dialog_text(
+    language: crate::util::UiLanguage,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    use crate::util::UiLanguage;
+    match language {
+        UiLanguage::English => (
+            "Open URL",
+            "Paste an http:// or https:// link (such as an email sign-in link) to open it in this app window.",
+            "Open",
+            "Cancel",
+        ),
+        UiLanguage::SimplifiedChinese => (
+            "前往网址",
+            "粘贴 http:// 或 https:// 链接（例如邮件里的登录链接），将在当前应用窗口内打开。",
+            "打开",
+            "取消",
+        ),
+        UiLanguage::TraditionalChinese => (
+            "前往網址",
+            "貼上 http:// 或 https:// 連結（例如郵件中的登入連結），將在目前應用程式視窗內開啟。",
+            "開啟",
+            "取消",
+        ),
+        UiLanguage::German => (
+            "Adresse öffnen",
+            "Fügen Sie einen http://- oder https://-Link (z. B. einen Anmeldelink aus einer E-Mail) ein, um ihn in diesem App-Fenster zu öffnen.",
+            "Öffnen",
+            "Abbrechen",
+        ),
+        UiLanguage::French => (
+            "Ouvrir une adresse",
+            "Collez un lien http:// ou https:// (par exemple un lien de connexion reçu par e-mail) pour l'ouvrir dans cette fenêtre.",
+            "Ouvrir",
+            "Annuler",
+        ),
+    }
+}
+
+/// Show a native sheet prompting for an `http(s)://` URL and navigate `window`
+/// directly via the native WebView API (useful for pasting email magic links
+/// or opening deep URLs without enabling DevTools).
+#[cfg(target_os = "macos")]
+pub fn prompt_open_url(window: &WebviewWindow) {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2::{msg_send, MainThreadMarker};
+    use objc2_app_kit::{NSAlert, NSAlertFirstButtonReturn, NSTextField};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use std::cell::Cell;
+
+    if !goes_home(window.label()) {
+        return;
+    }
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+
+    let (title, message, accept, cancel) = open_url_dialog_text(crate::util::UiLanguage::system());
+    let alert = NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str(title));
+    alert.setInformativeText(&NSString::from_str(message));
+
+    let field = NSTextField::initWithFrame(
+        mtm.alloc(),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(340.0, 24.0)),
+    );
+    field.setPlaceholderString(Some(&NSString::from_str("https://")));
+    field.setUsesSingleLineMode(true);
+    alert.setAccessoryView(Some(&field));
+
+    alert.addButtonWithTitle(&NSString::from_str(accept));
+    let cancel_btn = alert.addButtonWithTitle(&NSString::from_str(cancel));
+    cancel_btn.setKeyEquivalent(&NSString::from_str("\u{1b}"));
+
+    alert.layout();
+    alert.window().makeFirstResponder(Some(&field));
+
+    let target_window = window.clone();
+    let finish = Cell::new(Some(move |raw: String| {
+        if let Some(url) = parse_open_url(&raw) {
+            if let Err(error) = target_window.navigate(url) {
+                eprintln!("[Pake] Failed to navigate to entered URL: {error}");
+            }
+        }
+    }));
+    let shown = alert.clone();
+    let answer = RcBlock::new(move |response: isize| {
+        let _ = &shown;
+        let Some(finish) = finish.take() else {
+            return;
+        };
+        if response == NSAlertFirstButtonReturn {
+            finish(field.stringValue().to_string());
+        }
+    });
+
+    let ns_window = window
+        .ns_window()
+        .ok()
+        .map(|ptr| ptr as *mut AnyObject)
+        .unwrap_or(std::ptr::null_mut());
+    if ns_window.is_null() {
+        let response = alert.runModal();
+        answer.call((response,));
+        return;
+    }
+
+    unsafe {
+        let _: () =
+            msg_send![&*alert, beginSheetModalForWindow: ns_window, completionHandler: &*answer];
+    }
+}
+
 /// Step the webview history without requiring a live page JS context.
 pub fn history_step(window: &WebviewWindow, back: bool) {
     let stepped = window.with_webview(move |webview| {
@@ -226,5 +378,54 @@ mod tests {
             resolve_home_url("web", "https://example.com/app/").map(|u| u.to_string()),
             Some("https://example.com/app/".to_string())
         );
+    }
+
+    #[test]
+    fn parse_open_url_accepts_web_urls_and_rejects_unsafe_schemes() {
+        assert_eq!(
+            parse_open_url("  https://app.example.com/auth/magic?token=abc  ")
+                .map(|u| u.to_string()),
+            Some("https://app.example.com/auth/magic?token=abc".to_string())
+        );
+        assert_eq!(
+            parse_open_url("http://localhost:3000/callback").map(|u| u.to_string()),
+            Some("http://localhost:3000/callback".to_string())
+        );
+        assert_eq!(
+            parse_open_url("example.com/login?code=1").map(|u| u.to_string()),
+            Some("https://example.com/login?code=1".to_string())
+        );
+        assert_eq!(
+            parse_open_url("localhost:8080/auth").map(|u| u.to_string()),
+            Some("https://localhost:8080/auth".to_string())
+        );
+        for rejected in [
+            "",
+            "   ",
+            "hello",
+            "not a url",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "file:///etc/passwd",
+            "file:/etc/passwd",
+            "tauri://localhost/index.html",
+            "data:text/html,<h1>hi</h1>",
+            "about:blank",
+            "ftp://example.com/file",
+        ] {
+            assert_eq!(parse_open_url(rejected), None, "should reject {rejected:?}");
+        }
+    }
+
+    #[test]
+    fn open_url_dialog_copy_covers_every_language() {
+        for language in crate::util::UiLanguage::all() {
+            let (title, message, accept, cancel) = open_url_dialog_text(language);
+            assert!(!title.is_empty());
+            assert!(!message.is_empty());
+            assert!(!accept.is_empty());
+            assert!(!cancel.is_empty());
+            assert_ne!(accept, cancel);
+        }
     }
 }

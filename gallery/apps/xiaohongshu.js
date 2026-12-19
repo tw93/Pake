@@ -63,13 +63,20 @@
     return;
   }
 
-  if (host !== "xiaohongshu.com" && !host.endsWith(".xiaohongshu.com")) return;
+  if (
+    host === "live.xiaohongshu.com" ||
+    (host !== "xiaohongshu.com" && !host.endsWith(".xiaohongshu.com"))
+  ) {
+    return;
+  }
 
   const CLOSE_SELECTOR =
     'button[aria-label="关闭 AI 对话"], button[aria-label="收起 AI 对话"]';
   const AI_TRIGGER_RE = /点点|\bAI\b|问一问/i;
   let manualOpen = false;
   let lastHref = location.href;
+
+  const isLiveRoute = () => (location.pathname || "").startsWith("/live");
 
   const syncRoute = () => {
     if (location.href !== lastHref) {
@@ -123,7 +130,7 @@
 
   const dismissAutoAi = (root = document) => {
     syncRoute();
-    if (manualOpen) return false;
+    if (manualOpen || isLiveRoute()) return false;
     const button = root.matches?.(CLOSE_SELECTOR)
       ? root
       : root.querySelector?.(CLOSE_SELECTOR);
@@ -137,10 +144,19 @@
     dismissAutoAi();
     new MutationObserver((mutations) => {
       syncRoute();
-      if (manualOpen) return;
+      if (manualOpen || isLiveRoute()) return;
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) {
-          if (node instanceof Element && dismissAutoAi(node)) return;
+          if (!(node instanceof Element)) continue;
+          // Skip leaf non-button nodes (such as danmaku spans or feed badges)
+          // so high-frequency DOM updates do not trigger redundant subtree scans.
+          if (
+            node.tagName !== "BUTTON" &&
+            (!node.children || node.children.length === 0)
+          ) {
+            continue;
+          }
+          if (dismissAutoAi(node)) return;
         }
       }
     }).observe(document.body, { childList: true, subtree: true });

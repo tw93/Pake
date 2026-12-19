@@ -150,8 +150,56 @@ const windowShortcuts = {
   l: copyPageAddress,
 };
 
+function parseOpenUrlInput(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || /\s/.test(trimmed)) return null;
+
+  if (trimmed.includes("://")) {
+    try {
+      const url = new URL(trimmed);
+      return (url.protocol === "http:" || url.protocol === "https:") &&
+        url.hostname
+        ? url.href
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  const authority = trimmed.split(/[/?#]/, 1)[0];
+  if (!authority.startsWith("[") && authority.includes(":")) {
+    const colon = authority.indexOf(":");
+    const port = authority.slice(colon + 1);
+    if (!/^\d+$/.test(port)) return null;
+  }
+
+  try {
+    const url = new URL(`https://${trimmed}`);
+    const host = url.hostname.toLowerCase();
+    const looksLikeHost =
+      host === "localhost" || host.includes(".") || host.startsWith("[");
+    return looksLikeHost ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function openUrlPrompt() {
+  if (typeof window.prompt !== "function") return;
+  const message = isChineseLanguage()
+    ? "输入要打开的网址（支持 http:// 或 https:// 链接）："
+    : "Enter an http:// or https:// URL to open in this window:";
+  const entered = window.prompt(message, "");
+  const target = parseOpenUrlInput(entered);
+  if (target) {
+    window.location.href = target;
+  }
+}
+
 const shiftShortcuts = {
   h: () => nativeNavigate("home"),
+  l: openUrlPrompt,
 };
 
 const altShortcuts = {

@@ -23,6 +23,7 @@ describe('macOS menu window targeting', () => {
     expect(handler).not.toContain('window.location.reload()');
     expect(handler).toContain('history_step(&window, true)');
     expect(handler).toContain('history_step(&window, false)');
+    expect(handler).toContain('prompt_open_url(&window)');
     expect(handler).not.toContain('window.history.back()');
     expect(handler).not.toContain('window.history.forward()');
   });

@@ -103,6 +103,7 @@ function createHarness(initialUrl, initialNodes = []) {
   const loc = {
     href: location.href,
     hostname: location.hostname,
+    pathname: location.pathname,
   };
 
   const document = {
@@ -186,10 +187,38 @@ describe("xiaohongshu gallery recipe script", () => {
 
     // Navigating to a new search route resets manualOpen and auto-closes again.
     harness.loc.href = "https://www.xiaohongshu.com/search_result?keyword=mac";
+    harness.loc.pathname = "/search_result";
     const nextDrawer = new FakeElement("div");
     const nextClose = new FakeElement("button", { ariaLabel: "关闭 AI 对话" });
     nextDrawer.appendChild(nextClose);
     harness.mount(nextDrawer);
     expect(nextClose.clicks).toBe(1);
+  });
+
+  it("skips observer scans on livestream hosts, /live routes, and leaf non-button nodes", () => {
+    const liveClose = new FakeElement("button", { ariaLabel: "关闭 AI 对话" });
+    createHarness("https://live.xiaohongshu.com/room/123", [liveClose]);
+    expect(liveClose.clicks).toBe(0);
+
+    const harness = createHarness("https://www.xiaohongshu.com/live/999");
+    const liveDrawer = new FakeElement("div");
+    const liveDrawerClose = new FakeElement("button", {
+      ariaLabel: "关闭 AI 对话",
+    });
+    liveDrawer.appendChild(liveDrawerClose);
+    harness.mount(liveDrawer);
+    expect(liveDrawerClose.clicks).toBe(0);
+
+    const searchHarness = createHarness(
+      "https://www.xiaohongshu.com/search_result?keyword=test",
+    );
+    let queries = 0;
+    const danmakuSpan = new FakeElement("span", { textContent: "hello" });
+    danmakuSpan.querySelector = () => {
+      queries += 1;
+      return null;
+    };
+    searchHarness.mount(danmakuSpan);
+    expect(queries).toBe(0);
   });
 });

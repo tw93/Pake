@@ -1,5 +1,5 @@
 // Menu functionality is only used on macOS; the module is gated in app/mod.rs.
-use crate::app::navigation::{history_step, navigate_home, reload_window};
+use crate::app::navigation::{history_step, navigate_home, prompt_open_url, reload_window};
 use crate::app::window::open_additional_window_safe;
 use crate::util::{app_product_name, confirm_clear_cache_and_restart, UiLanguage};
 use std::io::Write;
@@ -50,6 +50,7 @@ pub struct MenuLabels {
     pub back: &'static str,
     pub forward: &'static str,
     pub go_home: &'static str,
+    pub open_url: &'static str,
     pub extensions: &'static str,
     pub window: &'static str,
     pub minimize: &'static str,
@@ -97,6 +98,7 @@ impl MenuLabels {
                 back: "Back",
                 forward: "Forward",
                 go_home: "Go Home",
+                open_url: "Open URL…",
                 extensions: "Extensions",
                 window: "Window",
                 minimize: "Minimize",
@@ -140,6 +142,7 @@ impl MenuLabels {
                 back: "后退",
                 forward: "前进",
                 go_home: "返回主页",
+                open_url: "前往网址…",
                 extensions: "扩展",
                 window: "窗口",
                 minimize: "最小化",
@@ -183,6 +186,7 @@ impl MenuLabels {
                 back: "上一頁",
                 forward: "下一頁",
                 go_home: "回到首頁",
+                open_url: "前往網址…",
                 extensions: "擴充功能",
                 window: "視窗",
                 minimize: "最小化",
@@ -226,6 +230,7 @@ impl MenuLabels {
                 back: "Zurück",
                 forward: "Vorwärts",
                 go_home: "Zur Startseite",
+                open_url: "Adresse öffnen…",
                 extensions: "Erweiterungen",
                 window: "Fenster",
                 minimize: "Im Dock ablegen",
@@ -269,6 +274,7 @@ impl MenuLabels {
                 back: "Précédent",
                 forward: "Suivant",
                 go_home: "Page d'accueil",
+                open_url: "Ouvrir une adresse…",
                 extensions: "Extensions",
                 window: "Fenêtre",
                 minimize: "Placer dans le Dock",
@@ -514,6 +520,14 @@ fn navigation_menu(app: &AppHandle<Wry>, labels: &MenuLabels) -> tauri::Result<S
         true,
         Some("CmdOrCtrl+Shift+H"),
     )?)?;
+    navigation_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    navigation_menu.append(&MenuItem::with_id(
+        app,
+        "open_url",
+        labels.open_url,
+        true,
+        Some("CmdOrCtrl+Shift+L"),
+    )?)?;
     Ok(navigation_menu)
 }
 
@@ -679,6 +693,11 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
                 navigate_home(&window);
             }
         }
+        "open_url" => {
+            if let Some(window) = focused_webview_window(app_handle) {
+                prompt_open_url(&window);
+            }
+        }
         "copy_url" => {
             if let Some(window) = focused_webview_window(app_handle) {
                 // Prefer the native webview URL so copy still works on error
@@ -738,6 +757,7 @@ mod tests {
             assert!(labels.built_with_pake.contains("Pake"));
             assert!(!labels.built_with_pake.contains("Linear"));
             assert!(!labels.clear_cache_restart.is_empty());
+            assert!(!labels.open_url.is_empty());
         }
 
         let tw = MenuLabels::for_language(UiLanguage::TraditionalChinese, "Notion");

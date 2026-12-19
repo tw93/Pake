@@ -67,11 +67,13 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
     const oauthHostPatterns = [
       /^accounts\.google\.(?:com|[a-z]{2}|com\.[a-z]{2}|co\.[a-z]{2})$/,
       /^login\.microsoftonline\.com$/,
+      /^login\.live\.com$/,
+      /^login\.windows\.net$/,
     ];
     // Match complete path segments, including nested identity-provider routes.
     // /login-tips is content; /tenant/login remains an authentication endpoint.
     const oauthPathPatterns = [
-      /\/(?:oauth2?|auth|authorize|signin|login|servicelogin)(?:\/|$)/,
+      /\/(?:oauth2?|auth|authorize|signin|sign-in|login|log-in|servicelogin)(?:\/|$)/,
     ];
     // Apple's and Facebook's sign-in live under one path on hosts that also
     // serve account pages and share dialogs, which mails link to.
