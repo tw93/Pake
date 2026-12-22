@@ -1173,6 +1173,52 @@ async fn create_unique_file(path: &str) -> std::io::Result<(tokio::fs::File, Str
     ))
 }
 
+/// Flush the last write, then mark the file as downloaded, as a browser does,
+/// so the system checks it before it is first opened. A volume that cannot hold
+/// the mark (FAT, exFAT on Windows) keeps the download.
+async fn finish_download(file: &mut tokio::fs::File, path: &str) -> std::io::Result<()> {
+    file.flush().await?;
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if let Err(error) = mark_downloaded(path) {
+        eprintln!("[Pake] Failed to mark {path} as downloaded: {error}");
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = path;
+    Ok(())
+}
+
+/// Sets `com.apple.quarantine` for Gatekeeper. Launch Services fills in the
+/// flags, time, agent and event id; the address is left out.
+#[cfg(target_os = "macos")]
+fn mark_downloaded(path: &str) -> Result<(), String> {
+    use objc2_foundation::{
+        ns_string, NSDictionary, NSString, NSURLQuarantinePropertiesKey, NSURL,
+    };
+
+    objc2::rc::autoreleasepool(|_| {
+        // The values of kLSQuarantineTypeKey and kLSQuarantineTypeWebDownload.
+        let properties = NSDictionary::from_slices(
+            &[ns_string!("LSQuarantineType")],
+            &[ns_string!("LSQuarantineTypeWebDownload")],
+        );
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
+        unsafe {
+            url.setResourceValue_forKey_error(Some(&properties), NSURLQuarantinePropertiesKey)
+        }
+        .map_err(|error| error.localizedDescription().to_string())
+    })
+}
+
+/// Writes the Internet zone stream SmartScreen and Office read. The address is
+/// left out, since a download link can carry a secret.
+#[cfg(target_os = "windows")]
+fn mark_downloaded(path: &str) -> std::io::Result<()> {
+    std::fs::write(
+        format!("{path}:Zone.Identifier"),
+        "[ZoneTransfer]\r\nZoneId=3\r\n",
+    )
+}
+
 #[command]
 pub async fn download_file(
     window: WebviewWindow,
@@ -1266,7 +1312,7 @@ pub async fn download_file(
                         .await
                         .map_err(|e| (true, format!("Failed to write chunk: {e}")))?;
                 }
-                file.flush()
+                finish_download(&mut file, &file_path)
                     .await
                     .map_err(|e| (true, format!("Failed to finish writing file: {e}")))
             }
@@ -1554,6 +1600,72 @@ mod tests {
         assert_ne!(second, path);
         assert_eq!(std::fs::read(&target).unwrap(), b"existing");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Saves a file the way `download_file` does and returns its path.
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    fn save_download(dir: &std::path::Path, remove_before_finish: bool) -> String {
+        std::fs::create_dir_all(dir).unwrap();
+        let target = dir.join("installer.bin");
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let (mut file, path) = create_unique_file(target.to_str().unwrap()).await.unwrap();
+                file.write_all(b"payload").await.unwrap();
+                if remove_before_finish {
+                    std::fs::remove_file(&path).unwrap();
+                }
+                finish_download(&mut file, &path).await.unwrap();
+                path
+            })
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finished_download_is_quarantined() {
+        let dir = std::env::temp_dir().join(format!("pake-quarantine-{}", std::process::id()));
+        let path = save_download(&dir, false);
+        let output = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine", &path])
+            .output()
+            .unwrap();
+        let content = std::fs::read(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(content, b"payload");
+        assert!(output.status.success(), "no quarantine attribute");
+        // flags;time;agent;event id, where flag 1 means downloaded.
+        let mark = String::from_utf8(output.stdout).unwrap();
+        let fields: Vec<_> = mark.trim().split(';').collect();
+        assert_eq!(fields.len(), 4, "{mark}");
+        assert_eq!(u32::from_str_radix(fields[0], 16).unwrap() & 1, 1, "{mark}");
+        assert!(u64::from_str_radix(fields[1], 16).unwrap() > 0, "{mark}");
+        assert_eq!(fields[3].len(), 36, "{mark}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn download_that_cannot_be_marked_still_finishes() {
+        let dir = std::env::temp_dir().join(format!("pake-unmarked-{}", std::process::id()));
+        // The file is gone, so marking fails; save_download unwraps the result.
+        let path = save_download(&dir, true);
+        assert!(mark_downloaded(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn finished_download_carries_the_internet_zone() {
+        let dir = std::env::temp_dir().join(format!("pake-zone-{}", std::process::id()));
+        let path = save_download(&dir, false);
+        let content = std::fs::read(&path).unwrap();
+        let mark = std::fs::read_to_string(format!("{path}:Zone.Identifier")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(content, b"payload");
+        assert_eq!(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
     }
 
     fn headers(

@@ -66,6 +66,7 @@ objc2-app-kit = { version = "0.3", features = [
 ] }
 objc2-foundation = { version = "0.3", features = [
   "NSArray",
+  "NSDictionary",
   "NSEnumerator",
   "NSError",
   "NSGeometry",

@@ -104,11 +104,18 @@ describe('download HTTP status handling', () => {
 
   it('waits for the final asynchronous disk write before reporting success', () => {
     const downloadFn = downloadFunction();
-    const flush = downloadFn.search(/file\.flush\(\)\s*\.await/);
+    const flush = downloadFn.indexOf('finish_download(&mut file, &file_path)');
     expect(flush).toBeGreaterThan(downloadFn.indexOf('file.write_all(&chunk)'));
     expect(flush).toBeLessThan(downloadFn.indexOf('show_download_finished('));
     expect(downloadFn.slice(flush, flush + 200)).toMatch(
       /\.map_err\(\|e\| \(true,/,
+    );
+    const helper = invokeSource.slice(
+      invokeSource.indexOf('async fn finish_download('),
+      invokeSource.indexOf('fn mark_downloaded('),
+    );
+    expect(helper).toMatch(
+      /file\.flush\(\)\.await\?;[\s\S]*mark_downloaded\(path\)/,
     );
   });
 });
