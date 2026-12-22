@@ -8,25 +8,25 @@
 
 Every app Pake builds has these shortcuts, on top of the ones the website itself defines.
 
-| Mac       | Windows and Linux   | Action                              |
-| --------- | ------------------- | ----------------------------------- |
-| `⌘ [`     | `Ctrl [` or `Alt ←` | Go back                             |
-| `⌘ ]`     | `Ctrl ]` or `Alt →` | Go forward                          |
-| `⌘ ↑`     | `Ctrl ↑`            | Scroll to the top of the page       |
-| `⌘ ↓`     | `Ctrl ↓`            | Scroll to the bottom of the page    |
-| `⌘ R`     | `Ctrl R`            | Reload the page                     |
-| `⌘ W`     | `Ctrl W`            | Close the window, or hide it        |
-| `⌘ Q`     | `Ctrl Q`            | Quit the app                        |
-| `⌘ -`     | `Ctrl -`            | Zoom out                            |
-| `⌘ =`     | `Ctrl =`            | Zoom in                             |
-| `⌘ 0`     | `Ctrl 0`            | Reset zoom                          |
-| `⌘ L`     | `Ctrl L`            | Copy the current page URL           |
-| `⌘ P`     | Mac only            | Print the page                      |
-| `⌘ ⇧ ⌥ V` | Mac only            | Paste and match style               |
-| `⌘ ⇧ H`   | `Ctrl Shift H`      | Go to the home page                 |
-| `⌘ ⇧ ⌫`   | Mac only            | Clear the cache and restart         |
-| `⌃ ⌘ F`   | `F11`               | Toggle fullscreen                   |
-| `⌘ ⌥ I`   | `Ctrl Shift I`      | Toggle developer tools (debug only) |
+| Mac       | Windows and Linux    | Action                              |
+| --------- | -------------------- | ----------------------------------- |
+| `⌘ [`     | `Ctrl [` or `Alt ←`  | Go back                             |
+| `⌘ ]`     | `Ctrl ]` or `Alt →`  | Go forward                          |
+| `⌘ ↑`     | `Ctrl ↑`             | Scroll to the top of the page       |
+| `⌘ ↓`     | `Ctrl ↓`             | Scroll to the bottom of the page    |
+| `⌘ R`     | `Ctrl R`             | Reload the page                     |
+| `⌘ W`     | `Ctrl W`             | Close the window, or hide it        |
+| `⌘ Q`     | `Ctrl Q`             | Quit the app                        |
+| `⌘ -`     | `Ctrl -`             | Zoom out                            |
+| `⌘ =`     | `Ctrl =`             | Zoom in                             |
+| `⌘ 0`     | `Ctrl 0`             | Reset zoom                          |
+| `⌘ L`     | `Ctrl L`             | Copy the current page URL           |
+| `⌘ P`     | Ctrl P               | Print the page                      |
+| `⌘ ⇧ ⌥ V` | Ctrl Shift Alt V     | Paste and match style               |
+| `⌘ ⇧ H`   | `Ctrl Shift H`       | Go to the home page                 |
+| `⌘ ⇧ ⌫`   | Ctrl Shift Backspace | Clear the cache and restart         |
+| `⌃ ⌘ F`   | `F11`                | Toggle fullscreen                   |
+| `⌘ ⌥ I`   | `Ctrl Alt I`         | Toggle developer tools (debug only) |
 
 ## Shortcuts that need an option
 
