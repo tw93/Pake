@@ -18,6 +18,7 @@ import {
   validateDownloadDirInput,
   validateInjectInput,
   validateInternalUrlRegexInput,
+  validateProxyUrlInput,
 } from './utils/validate';
 import {
   ERROR_EXIT_CODES,
@@ -134,6 +135,7 @@ program.action(async (urlArg: string, options: PakeCliOptions) => {
 
     validateDownloadDirInput(options.downloadDir);
     validateInternalUrlRegexInput(options.internalUrlRegex);
+    validateProxyUrlInput(options.proxyUrl);
     options.inject = validateInjectInput(options.inject);
 
     if (!url) {

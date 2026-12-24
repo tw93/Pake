@@ -1071,6 +1071,22 @@ function validateInternalUrlRegexInput(value) {
     }
     return value;
 }
+const PROXY_PROTOCOLS = new Set(['http:', 'https:', 'socks5:']);
+// The app skips a proxy URL it cannot parse without a word, so a missing
+// scheme would ship an app that connects directly. "localhost:7890" does parse,
+// with "localhost:" as its scheme, so the scheme and host are checked too.
+function validateProxyUrlInput(value) {
+    if (value === '')
+        return value;
+    const url = URL.canParse(value) ? new URL(value) : null;
+    if (!url || !PROXY_PROTOCOLS.has(url.protocol) || !url.hostname) {
+        throw new PakeError('Invalid proxy URL.', {
+            code: 'INVALID_INPUT',
+            hint: 'Pass a full URL with its scheme to --proxy-url, such as http://127.0.0.1:7890 or socks5://127.0.0.1:7891.',
+        });
+    }
+    return value;
+}
 const INJECT_EXTENSIONS = new Set(['.css', '.js']);
 // Shared by --inject and the config "inject" field, so a bad file fails before
 // anything is built. The flag has split its value on commas already; a config
@@ -4423,6 +4439,7 @@ program.action(async (urlArg, options) => {
         }
         validateDownloadDirInput(options.downloadDir);
         validateInternalUrlRegexInput(options.internalUrlRegex);
+        validateProxyUrlInput(options.proxyUrl);
         options.inject = validateInjectInput(options.inject);
         if (!url) {
             if (jsonMode) {
