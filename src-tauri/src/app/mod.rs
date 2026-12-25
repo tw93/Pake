@@ -14,6 +14,8 @@ pub mod extensions;
 pub mod header_bar;
 pub mod invoke;
 pub mod local_site;
+#[cfg(target_os = "macos")]
+pub mod media_capture;
 #[cfg(any(target_os = "linux", test))]
 pub mod media_permission;
 #[cfg(target_os = "macos")]
@@ -22,9 +24,9 @@ pub mod menu;
 pub mod nav_buttons;
 pub mod navigation;
 pub mod notification;
+pub mod page_request;
 pub mod passkey;
 #[cfg(target_os = "macos")]
-pub mod page_request;
 pub mod popup_close;
 pub mod recovery;
 #[cfg(target_os = "macos")]

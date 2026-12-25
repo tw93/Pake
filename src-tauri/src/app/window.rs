@@ -1749,6 +1749,23 @@ fn build_window(
     ) {
         if let Ok(directory) = app.path().app_data_dir() {
             let store = directory.join(crate::app::passkey::STORE_FILE);
+    #[cfg(target_os = "macos")]
+    {
+        // A local app's pages are served from `tauri://localhost`.
+        let site = match window_config.url_type.as_str() {
+            "web" => Url::parse(&window_config.url)
+                .ok()
+                .and_then(|url| url.host_str().map(str::to_owned))
+                .unwrap_or_default(),
+            _ => "localhost".to_string(),
+        };
+        if let Err(error) = window.with_webview(move |webview| {
+            crate::app::media_capture::install(&webview, &site);
+        }) {
+            eprintln!("[Pake] Failed to access WKWebView for its camera requests: {error}");
+        }
+    }
+
             if let Err(error) = window.with_webview(move |webview| {
                 crate::app::passkey::install(&webview, store);
             }) {
