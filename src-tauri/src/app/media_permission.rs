@@ -4,9 +4,20 @@
 //! the embedder answers its `permission-request` signal, and neither wry nor
 //! Pake did for screen share or geolocation (and screen share previously fell
 //! into the microphone label). Linux has no system prompt for this as macOS
-//! and WebView2 do, so Pake asks once per site, permission kind, and run.
+//! and WebView2 do, so Pake asks once per site and permission kind.
+//!
+//! Outside incognito mode, granted camera, microphone, and geolocation answers
+//! are saved under `app_data_dir/media-permissions.json` so subsequent launches
+//! remember them. Denials stay in memory for the current run only so users are
+//! never locked out without a settings UI, and screen sharing always asks once
+//! per run.
 
 use crate::util::UiLanguage;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+#[cfg(any(target_os = "linux", test))]
+pub const STORE_FILE: &str = "media-permissions.json";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PermissionKind {
@@ -42,10 +53,9 @@ impl PermissionKind {
 }
 
 #[cfg(target_os = "linux")]
-pub fn install(webview: &tauri::webview::PlatformWebview) {
+pub fn install(webview: &tauri::webview::PlatformWebview, store_path: Option<std::path::PathBuf>) {
     use gtk::prelude::*;
-    use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::cell::{Cell, RefCell};
     use webkit2gtk::glib::translate::ToGlibPtr;
     use webkit2gtk::{
         DeviceInfoPermissionRequest, GeolocationPermissionRequest, PermissionRequestExt,
@@ -54,8 +64,21 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
     };
 
     thread_local! {
-        /// The answers given in this run, by host and permission kind.
+        /// The answers given in this run (plus saved grants), by host and permission kind.
         static ANSWERS: RefCell<HashMap<String, bool>> = RefCell::new(HashMap::new());
+        static LOADED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    if let Some(path) = store_path.as_deref() {
+        if !LOADED.replace(true) {
+            let saved = load_saved_answers(path);
+            ANSWERS.with(|answers| {
+                let mut answers = answers.borrow_mut();
+                for (key, allowed) in saved {
+                    answers.entry(key).or_insert(allowed);
+                }
+            });
+        }
     }
 
     fn answer(request: &webkit2gtk::PermissionRequest, allowed: bool) {
@@ -87,7 +110,7 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
         context.set_spell_checking_enabled(true);
     }
 
-    gtk_webview.connect_permission_request(|webview, request| {
+    gtk_webview.connect_permission_request(move |webview, request| {
         let host = webview
             .uri()
             .and_then(|uri| tauri::Url::parse(uri.as_str()).ok())
@@ -141,9 +164,10 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
         dialog.add_button(deny, gtk::ResponseType::Reject);
         dialog.add_button(allow, gtk::ResponseType::Accept);
         let request = request.clone();
+        let persist_path = store_path.clone();
         // The request is answered once: destroying the dialog raises no second response, where
         // close() would send a delete-event and with it another one.
-        let answered = std::cell::Cell::new(false);
+        let answered = Cell::new(false);
         dialog.connect_response(move |dialog, response| {
             if answered.replace(true) {
                 return;
@@ -155,6 +179,13 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
             ) {
                 let allowed = response == gtk::ResponseType::Accept;
                 ANSWERS.with(|answers| answers.borrow_mut().insert(key.clone(), allowed));
+                if should_persist(&host, kind, allowed) {
+                    if let Some(path) = persist_path.as_deref() {
+                        if let Err(error) = save_answer(path, &key, allowed) {
+                            eprintln!("[Pake] Could not save media permissions: {error}");
+                        }
+                    }
+                }
                 answer(&request, allowed);
             } else {
                 request.deny();
@@ -164,6 +195,113 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
         dialog.show();
         true
     });
+}
+
+pub(crate) fn dirs_have_isobmff_plugin(dirs: &[&Path]) -> bool {
+    dirs.iter().any(|dir| {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        entries.flatten().any(|entry| {
+            if !entry.path().is_file() {
+                return false;
+            }
+            entry.file_name().to_str().is_some_and(|name| {
+                name.starts_with("libgstisobmff.so") || name.starts_with("libgstfmp4.so")
+            })
+        })
+    })
+}
+
+/// Checks whether the active GStreamer plugin paths provide `isobmff` or
+/// `fmp4` (`isofmp4mux`). Without either plugin, WebKitGTK's `MediaRecorder`
+/// falls back to a broken `mp4mux` preset and fails to start recording.
+#[cfg(target_os = "linux")]
+pub fn has_gstreamer_isobmff_plugin() -> bool {
+    let mut dirs: Vec<std::path::PathBuf> = Vec::new();
+    for var in [
+        "GST_PLUGIN_SYSTEM_PATH_1_0",
+        "GST_PLUGIN_SYSTEM_PATH",
+        "GST_PLUGIN_PATH_1_0",
+        "GST_PLUGIN_PATH",
+    ] {
+        if let Some(value) = std::env::var_os(var) {
+            dirs.extend(std::env::split_paths(&value));
+        }
+    }
+    for standard in [
+        "/usr/lib64/gstreamer-1.0",
+        #[cfg(target_arch = "x86_64")]
+        "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
+        #[cfg(target_arch = "aarch64")]
+        "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+        "/usr/lib/gstreamer-1.0",
+        "/usr/local/lib64/gstreamer-1.0",
+        "/usr/local/lib/gstreamer-1.0",
+    ] {
+        dirs.push(std::path::PathBuf::from(standard));
+    }
+    let refs: Vec<&Path> = dirs.iter().map(std::path::PathBuf::as_path).collect();
+    dirs_have_isobmff_plugin(&refs)
+}
+
+pub(crate) fn should_persist(host: &str, kind: PermissionKind, allowed: bool) -> bool {
+    allowed && !host.is_empty() && kind != PermissionKind::Screen
+}
+
+fn is_valid_saved_entry(key: &str, allowed: bool) -> bool {
+    if !allowed {
+        return false;
+    }
+    matches!(
+        key.rsplit_once('|'),
+        Some((host, suffix))
+            if !host.is_empty() && matches!(suffix, "11" | "01" | "10" | "location")
+    )
+}
+
+pub(crate) fn load_saved_answers(path: &Path) -> HashMap<String, bool> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return HashMap::new(),
+        Err(error) => {
+            eprintln!("[Pake] Could not read saved media permissions: {error}");
+            return HashMap::new();
+        }
+    };
+    let parsed: HashMap<String, bool> = match serde_json::from_str(&raw) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("[Pake] Could not read saved media permissions: {error}");
+            return HashMap::new();
+        }
+    };
+    parsed
+        .into_iter()
+        .filter(|(key, allowed)| is_valid_saved_entry(key, *allowed))
+        .collect()
+}
+
+pub(crate) fn save_answer(path: &Path, key: &str, allowed: bool) -> std::io::Result<()> {
+    if !is_valid_saved_entry(key, allowed) {
+        return Ok(());
+    }
+    let mut saved: BTreeMap<String, bool> = load_saved_answers(path).into_iter().collect();
+    saved.insert(key.to_string(), allowed);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let content = serde_json::to_string_pretty(&saved).map_err(std::io::Error::other)?;
+    let temp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if let Err(error) = std::fs::write(&temp_path, content) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error);
+    }
+    if let Err(error) = std::fs::rename(&temp_path, path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 pub(crate) fn answer_key_for_kind(host: &str, kind: PermissionKind) -> String {
@@ -325,5 +463,122 @@ mod tests {
             answer_key_for_kind("a.example", PermissionKind::Screen),
             answer_key_for_kind("a.example", PermissionKind::Location)
         );
+    }
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "pake-media-perm-test-{}-{}-{}",
+                std::process::id(),
+                seq,
+                label
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn persists_only_allowed_non_screen_permissions_for_named_hosts() {
+        for kind in [
+            PermissionKind::Microphone,
+            PermissionKind::Camera,
+            PermissionKind::CameraAndMicrophone,
+            PermissionKind::Location,
+        ] {
+            assert!(should_persist("example.com", kind, true));
+            assert!(!should_persist("example.com", kind, false));
+            assert!(!should_persist("", kind, true));
+        }
+        assert!(!should_persist("example.com", PermissionKind::Screen, true));
+        assert!(!should_persist(
+            "example.com",
+            PermissionKind::Screen,
+            false
+        ));
+    }
+
+    #[test]
+    fn saved_permissions_round_trip_and_filter_invalid_entries() {
+        let dir = TempDir::new("store");
+        let file = dir.path().join("nested").join(STORE_FILE);
+
+        assert!(load_saved_answers(&file).is_empty());
+
+        save_answer(&file, "example.com|10", true).unwrap();
+        save_answer(&file, "example.com|location", true).unwrap();
+        save_answer(&file, "example.com|screen", true).unwrap();
+        save_answer(&file, "example.com|01", false).unwrap();
+        save_answer(&file, "|10", true).unwrap();
+
+        let loaded = load_saved_answers(&file);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.get("example.com|10"), Some(&true));
+        assert_eq!(loaded.get("example.com|location"), Some(&true));
+
+        // Invalid entries written externally are filtered out on load.
+        std::fs::write(
+            &file,
+            r#"{
+                "example.com|11": true,
+                "example.com|screen": true,
+                "example.com|01": false,
+                "|10": true,
+                "example.com|unknown": true
+            }"#,
+        )
+        .unwrap();
+        let filtered = load_saved_answers(&file);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered.get("example.com|11"), Some(&true));
+
+        // Corrupt JSON falls back to an empty map without panicking.
+        std::fs::write(&file, "{not valid json").unwrap();
+        assert!(load_saved_answers(&file).is_empty());
+    }
+
+    #[test]
+    fn detects_isobmff_or_fmp4_plugin_in_gstreamer_dirs() {
+        let dir = TempDir::new("isobmff");
+        let empty = dir.path().join("empty");
+        let missing = dir.path().join("missing");
+        let other = dir.path().join("other");
+        let with_isobmff = dir.path().join("with-isobmff");
+        let with_fmp4 = dir.path().join("with-fmp4");
+        for path in [&empty, &other, &with_isobmff, &with_fmp4] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        std::fs::write(other.join("libgstapp.so"), b"").unwrap();
+        std::fs::write(with_isobmff.join("libgstisobmff.so"), b"").unwrap();
+        std::fs::write(with_fmp4.join("libgstfmp4.so.0"), b"").unwrap();
+
+        assert!(!dirs_have_isobmff_plugin(&[
+            missing.as_path(),
+            empty.as_path(),
+            other.as_path()
+        ]));
+        assert!(dirs_have_isobmff_plugin(&[
+            other.as_path(),
+            with_isobmff.as_path()
+        ]));
+        assert!(dirs_have_isobmff_plugin(&[
+            other.as_path(),
+            with_fmp4.as_path()
+        ]));
     }
 }
