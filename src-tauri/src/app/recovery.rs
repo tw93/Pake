@@ -8,6 +8,9 @@
 //! so the macOS arm is that handler, with the limit the other two have. A
 //! failed load on macOS is still not covered.
 
+#[cfg(any(target_os = "linux", test))]
+use crate::util::UiLanguage;
+
 /// A page that takes its renderer down on every load must not be reloaded for ever: after
 /// `MAX_RELOADS` in `RELOAD_WINDOW` the view is left as it is.
 const MAX_RELOADS: usize = 2;
@@ -50,13 +53,8 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let chinese = matches!(
-            crate::util::UiLanguage::system(),
-            crate::util::UiLanguage::SimplifiedChinese
-                | crate::util::UiLanguage::TraditionalChinese
-        );
         // The failed address stays the page's own, so Try Again and Ctrl+R load it again.
-        webview.load_alternate_html(&error_page(&host, chinese), uri, None);
+        webview.load_alternate_html(&error_page(&host, UiLanguage::system()), uri, None);
         true
     });
     gtk_webview.connect_web_process_terminated(|webview, _reason| {
@@ -70,12 +68,7 @@ pub fn install(webview: &tauri::webview::PlatformWebview) {
             .ok()
             .and_then(|url| url.host_str().map(str::to_owned))
             .unwrap_or_default();
-        let chinese = matches!(
-            crate::util::UiLanguage::system(),
-            crate::util::UiLanguage::SimplifiedChinese
-                | crate::util::UiLanguage::TraditionalChinese
-        );
-        webview.load_alternate_html(&error_page(&host, chinese), &uri, None);
+        webview.load_alternate_html(&error_page(&host, UiLanguage::system()), &uri, None);
     });
 }
 
@@ -135,15 +128,25 @@ pub fn on_web_process_terminated<R: tauri::Runtime>(webview: &tauri::Webview<R>)
 
 /// A self-contained page for a load that failed: what happened, the site, one way back.
 #[cfg(any(target_os = "linux", test))]
-pub(crate) fn error_page(host: &str, chinese: bool) -> String {
-    let (title, hint, retry) = if chinese {
-        ("无法打开此页面", "检查网络后再试一次", "重试")
-    } else {
-        (
+pub(crate) fn error_page(host: &str, language: UiLanguage) -> String {
+    let (title, hint, retry) = match language {
+        UiLanguage::English => (
             "Can't open this page",
             "Check your network, then try again.",
             "Try Again",
-        )
+        ),
+        UiLanguage::SimplifiedChinese => ("无法打开此页面", "检查网络后再试一次", "重试"),
+        UiLanguage::TraditionalChinese => ("無法開啟這個頁面", "檢查網路後再試一次", "重試"),
+        UiLanguage::German => (
+            "Diese Seite kann nicht geöffnet werden",
+            "Prüfen Sie Ihre Netzwerkverbindung und versuchen Sie es erneut.",
+            "Erneut versuchen",
+        ),
+        UiLanguage::French => (
+            "Impossible d'ouvrir cette page",
+            "Vérifiez votre connexion réseau, puis réessayez.",
+            "Réessayer",
+        ),
     };
     let host = host
         .replace('&', "&amp;")
@@ -169,12 +172,12 @@ mod tests {
 
     #[test]
     fn the_error_page_names_the_site_and_offers_one_way_back() {
-        let page = error_page("example.com", false);
+        let page = error_page("example.com", UiLanguage::English);
         assert!(page.contains("Can't open this page"));
         assert!(page.contains(r#"<p class="host">example.com</p>"#));
         assert_eq!(page.matches("<button").count(), 1);
         assert!(page.contains("location.reload()"));
-        assert!(error_page("example.com", true).contains("无法打开此页面"));
+        assert!(error_page("example.com", UiLanguage::SimplifiedChinese).contains("无法打开此页面"));
     }
 
     #[test]
@@ -203,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_host_cannot_inject_markup_into_the_error_page() {
-        let page = error_page("<script>alert(1)</script>", false);
+        let page = error_page("<script>alert(1)</script>", UiLanguage::English);
         assert!(!page.contains("<script>"));
         assert!(page.contains("&lt;script&gt;"));
     }

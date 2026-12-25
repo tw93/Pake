@@ -4,14 +4,24 @@
   if (window.top && window.top !== window) return;
 
   document.addEventListener("DOMContentLoaded", () => {
+    let stack;
+
     // `action` names a Pake command a click on the toast runs (showing a finished
     // download in the file manager); such a toast stays twice as long.
     function pakeToast(msg, action) {
       if (!document.body) return;
+      // Notices stack in one corner list, so a second never covers the first.
+      if (!stack?.isConnected) {
+        stack = document.createElement("div");
+        stack.setAttribute("role", "status");
+        stack.style.cssText =
+          "all:initial;position:fixed;right:24px;bottom:24px;z-index:2147483647;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:min(420px,calc(100vw - 48px));pointer-events:none;";
+        document.body.appendChild(stack);
+      }
       const m = document.createElement("div");
       m.textContent = msg;
       m.style.cssText =
-        "max-width:60%;min-width: 80px;padding:0 12px;height: 32px;color: rgb(255, 255, 255);line-height: 32px;text-align: center;border-radius: 8px;position: fixed; bottom:24px;right: 28px;z-index: 999999;background: rgba(0, 0, 0,.8);font-size: 13px;";
+        'box-sizing:border-box;padding:8px 14px;border-radius:10px;background:rgba(28,28,30,.94);color:#fff;font:13px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.18);overflow-wrap:anywhere;pointer-events:auto;';
       if (action) {
         m.style.cursor = "pointer";
         m.addEventListener("click", function () {
@@ -19,7 +29,7 @@
           if (invoke) invoke(action).catch(function () {});
         });
       }
-      document.body.appendChild(m);
+      stack.appendChild(m);
       setTimeout(
         function () {
           const d = 0.5;
@@ -28,6 +38,7 @@
           m.style.opacity = "0";
           setTimeout(function () {
             m.remove();
+            if (!stack.childElementCount) stack.remove();
           }, d * 1000);
         },
         action ? 6000 : 3000,

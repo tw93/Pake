@@ -1,8 +1,8 @@
 use crate::app::navigation::{history_step, navigate_home, reload_window};
 use crate::app::notification::{self, NotificationOutcome, NotificationParams};
 use crate::util::{
-    check_file_or_append, get_download_dir, get_download_message_with_lang,
-    sanitize_download_filename, show_toast, MessageType,
+    check_file_or_append, get_download_dir, sanitize_download_filename, show_download_toast,
+    MessageType,
 };
 use std::collections::HashMap;
 use std::str::FromStr;
@@ -457,7 +457,6 @@ fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String>
 pub struct DownloadFileParams {
     url: String,
     filename: String,
-    language: Option<String>,
     /// `navigator.userAgent` from the webview, so a download looks like the
     /// page's own request to CDNs that filter on User-Agent.
     user_agent: Option<String>,
@@ -1227,16 +1226,10 @@ pub async fn download_file(
 ) -> Result<(), String> {
     // Toast on the calling window (secondary windows included), not a hard-coded
     // main-window label. Tauri injects the invoker as `window`.
-    show_toast(
-        &window,
-        &get_download_message_with_lang(MessageType::Start, params.language.clone()),
-    );
+    show_download_toast(&window, MessageType::Start);
 
     let download_dir = get_download_dir(&app).inspect_err(|_| {
-        show_toast(
-            &window,
-            &get_download_message_with_lang(MessageType::DirectoryFailure, params.language.clone()),
-        );
+        show_download_toast(&window, MessageType::DirectoryFailure);
     })?;
 
     let url = Url::from_str(&params.url).map_err(|e| format!("Invalid URL: {}", e))?;
@@ -1267,10 +1260,7 @@ pub async fn download_file(
             // Transport success is not download success: 403/404 HTML error pages
             // must not be written as files or toasted as successful downloads.
             if !res.status().is_success() {
-                show_toast(
-                    &window,
-                    &get_download_message_with_lang(MessageType::Failure, params.language),
-                );
+                show_download_toast(&window, MessageType::Failure);
                 return Err(format!("Download failed with HTTP status {}", res.status()));
             }
 
@@ -1291,13 +1281,7 @@ pub async fn download_file(
             let path_str = output_path.to_str().ok_or("Invalid output path")?;
 
             let (mut file, file_path) = create_unique_file(path_str).await.map_err(|e| {
-                show_toast(
-                    &window,
-                    &get_download_message_with_lang(
-                        MessageType::DirectoryFailure,
-                        params.language.clone(),
-                    ),
-                );
+                show_download_toast(&window, MessageType::DirectoryFailure);
                 format!("Failed to create file: {e}")
             })?;
 
@@ -1328,13 +1312,7 @@ pub async fn download_file(
                     );
                 }
                 if disk_failure {
-                    show_toast(
-                        &window,
-                        &get_download_message_with_lang(
-                            MessageType::DirectoryFailure,
-                            params.language.clone(),
-                        ),
-                    );
+                    show_download_toast(&window, MessageType::DirectoryFailure);
                 }
                 return Err(error);
             }
@@ -1342,15 +1320,11 @@ pub async fn download_file(
             crate::util::show_download_finished(
                 &window,
                 Some(std::path::PathBuf::from(&file_path)),
-                params.language.clone(),
             );
             Ok(())
         }
         Err(e) => {
-            show_toast(
-                &window,
-                &get_download_message_with_lang(MessageType::Failure, params.language),
-            );
+            show_download_toast(&window, MessageType::Failure);
             Err(e.to_string())
         }
     }

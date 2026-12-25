@@ -1,8 +1,8 @@
 //! WebView2 downloads keep the browser session and its default download UI.
 
 use crate::util::{
-    check_file_or_append, get_download_dir, get_download_message_with_lang,
-    sanitize_download_filename, show_toast, MessageType,
+    check_file_or_append, get_download_dir, sanitize_download_filename, show_download_toast,
+    MessageType,
 };
 use std::path::PathBuf;
 use tauri::{Manager, WebviewWindow};
@@ -51,12 +51,9 @@ pub fn install(window: &WebviewWindow, target: Option<tauri::Url>) -> tauri::Res
                             Err(error) => {
                                 args.SetCancel(true)?;
                                 eprintln!("[Pake] Failed to resolve download destination: {error}");
-                                show_toast(
+                                show_download_toast(
                                     &download_window,
-                                    &get_download_message_with_lang(
-                                        MessageType::DirectoryFailure,
-                                        None,
-                                    ),
+                                    MessageType::DirectoryFailure,
                                 );
                             }
                         }

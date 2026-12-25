@@ -1,6 +1,5 @@
 use crate::app::config::PakeConfig;
 use crate::app::window::MultiWindowState;
-use std::env;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Config, Manager, WebviewWindow};
 
@@ -24,7 +23,7 @@ pub fn get_pake_config() -> (PakeConfig, Config) {
     // Only the prebuilt template reads a runtime override; CLI-built apps keep
     // their compiled configuration even if a pake-runtime folder appears.
     #[cfg(feature = "runtime-template")]
-    let runtime_dir = env::current_exe()
+    let runtime_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| runtime_dir_for_exe(&exe));
     #[cfg(not(feature = "runtime-template"))]
@@ -357,16 +356,10 @@ pub struct LastDownload(pub std::sync::Mutex<Option<PathBuf>>);
 
 /// The success toast for a download that knows where its file went: a click on it shows the
 /// file in the file manager. Without a known path it is the plain success toast.
-pub fn show_download_finished(
-    window: &WebviewWindow,
-    path: Option<PathBuf>,
-    language: Option<String>,
-) {
+pub fn show_download_finished(window: &WebviewWindow, path: Option<PathBuf>) {
+    let language = UiLanguage::system();
     let Some(path) = path else {
-        show_toast(
-            window,
-            &get_download_message_with_lang(MessageType::Success, language),
-        );
+        show_toast(window, download_message(MessageType::Success, language));
         return;
     };
     if let Some(last) = window.app_handle().try_state::<LastDownload>() {
@@ -374,11 +367,16 @@ pub fn show_download_finished(
             *slot = Some(path);
         }
     }
-    let message = get_download_message_with_lang(MessageType::SuccessReveal, language);
+    let message = download_message(MessageType::SuccessReveal, language);
     let script = format!(r#"pakeToast("{message}", "reveal_download");"#);
     if let Err(error) = window.eval(&script) {
         eprintln!("[Pake] Failed to show toast: {error}");
     }
+}
+
+/// Shows the notice of a download that did not finish, or that has just begun.
+pub fn show_download_toast(window: &WebviewWindow, message_type: MessageType) {
+    show_toast(window, download_message(message_type, UiLanguage::system()));
 }
 
 pub enum MessageType {
@@ -389,59 +387,113 @@ pub enum MessageType {
     DirectoryFailure,
 }
 
-pub fn get_download_message_with_lang(
-    message_type: MessageType,
-    language: Option<String>,
-) -> String {
-    let default_start_message = "Start downloading~";
-    let chinese_start_message = "开始下载中~";
-
-    let default_success_message = "Download successful, saved to download directory~";
-    let chinese_success_message = "下载成功，已保存到下载目录~";
-
-    let default_failure_message = "Download failed~";
-    let chinese_failure_message = "下载失败~";
-
-    let is_chinese = language
-        .as_ref()
-        .map(|lang| {
-            lang.starts_with("zh")
-                || lang.contains("CN")
-                || lang.contains("TW")
-                || lang.contains("HK")
-        })
-        .unwrap_or_else(|| {
-            // Try multiple environment variables for better system detection
-            ["LANG", "LC_ALL", "LC_MESSAGES", "LANGUAGE"]
-                .iter()
-                .find_map(|var| env::var(var).ok())
-                .map(|lang| {
-                    lang.starts_with("zh")
-                        || lang.contains("CN")
-                        || lang.contains("TW")
-                        || lang.contains("HK")
-                })
-                .unwrap_or(false)
-        });
-
-    if is_chinese {
-        match message_type {
-            MessageType::Start => chinese_start_message,
-            MessageType::Success => chinese_success_message,
-            MessageType::SuccessReveal => "下载成功，点击在文件夹中显示~",
-            MessageType::Failure => chinese_failure_message,
-            MessageType::DirectoryFailure => "无法保存到下载目录~",
-        }
-    } else {
-        match message_type {
-            MessageType::Start => default_start_message,
-            MessageType::Success => default_success_message,
-            MessageType::SuccessReveal => "Download successful, click to show in folder~",
-            MessageType::Failure => default_failure_message,
-            MessageType::DirectoryFailure => "Cannot save to the download directory~",
-        }
+/// The in-page notice for a download, in the interface language the menus use.
+pub fn download_message(message_type: MessageType, language: UiLanguage) -> &'static str {
+    use MessageType::*;
+    match language {
+        UiLanguage::English => match message_type {
+            Start => "Downloading…",
+            Success => "Downloaded",
+            SuccessReveal => "Downloaded. Click to show it in its folder",
+            Failure => "Download failed",
+            DirectoryFailure => "Can't save to the download folder",
+        },
+        UiLanguage::SimplifiedChinese => match message_type {
+            Start => "正在下载…",
+            Success => "下载完成",
+            SuccessReveal => "下载完成，点击打开所在文件夹",
+            Failure => "下载失败",
+            DirectoryFailure => "无法保存到下载文件夹",
+        },
+        UiLanguage::TraditionalChinese => match message_type {
+            Start => "正在下載…",
+            Success => "下載完成",
+            SuccessReveal => "下載完成，點一下顯示檔案位置",
+            Failure => "下載失敗",
+            DirectoryFailure => "無法儲存到下載位置",
+        },
+        UiLanguage::German => match message_type {
+            Start => "Wird geladen…",
+            Success => "Download abgeschlossen",
+            SuccessReveal => "Download abgeschlossen. Klicken, um den Ordner zu öffnen",
+            Failure => "Download fehlgeschlagen",
+            DirectoryFailure => "Sichern im Download-Ordner nicht möglich",
+        },
+        UiLanguage::French => match message_type {
+            Start => "Téléchargement…",
+            Success => "Téléchargement terminé",
+            SuccessReveal => "Téléchargement terminé. Cliquez pour ouvrir le dossier",
+            Failure => "Échec du téléchargement",
+            DirectoryFailure => "Impossible d'enregistrer dans le dossier de téléchargement",
+        },
     }
-    .to_string()
+}
+
+/// The words the injected find bar, Open URL prompt and copy notice show, handed to the page in
+/// `pakeConfig.texts`: the page's own `navigator.language` can differ from the menus' language.
+pub fn page_texts(language: UiLanguage) -> serde_json::Value {
+    let [find, find_in_page, previous, next, close, none, open_url, copied] = match language {
+        UiLanguage::English => [
+            "Find",
+            "Find in page",
+            "Find Previous",
+            "Find Next",
+            "Close",
+            "No results",
+            "Enter the web address to open in this window",
+            "Address copied",
+        ],
+        UiLanguage::SimplifiedChinese => [
+            "查找",
+            "在页面中查找",
+            "查找上一个",
+            "查找下一个",
+            "关闭",
+            "没有结果",
+            "输入要在这个窗口打开的网址",
+            "已复制网址",
+        ],
+        UiLanguage::TraditionalChinese => [
+            "尋找",
+            "在頁面中尋找",
+            "尋找上一個",
+            "尋找下一個",
+            "關閉",
+            "沒有結果",
+            "輸入要在這個視窗開啟的網址",
+            "已拷貝網址",
+        ],
+        UiLanguage::German => [
+            "Suchen",
+            "Auf der Seite suchen",
+            "Vorheriges suchen",
+            "Nächstes suchen",
+            "Schließen",
+            "Keine Ergebnisse",
+            "Geben Sie die Webadresse ein, die in diesem Fenster geöffnet werden soll",
+            "Adresse kopiert",
+        ],
+        UiLanguage::French => [
+            "Rechercher",
+            "Rechercher dans la page",
+            "Rechercher le précédent",
+            "Rechercher le suivant",
+            "Fermer",
+            "Aucun résultat",
+            "Saisissez l'adresse web à ouvrir dans cette fenêtre",
+            "Adresse copiée",
+        ],
+    };
+    serde_json::json!({
+        "find": find,
+        "find_in_page": find_in_page,
+        "find_previous": previous,
+        "find_next": next,
+        "close": close,
+        "no_results": none,
+        "open_url": open_url,
+        "copied": copied,
+    })
 }
 
 /// Language of the user's system interface, for native strings such as the
@@ -514,7 +566,7 @@ impl UiLanguage {
         {
             ["LC_ALL", "LC_MESSAGES", "LANG"]
                 .iter()
-                .filter_map(|var| env::var(var).ok())
+                .filter_map(|var| std::env::var(var).ok())
                 .find(|value| !value.is_empty())
                 .map(|value| UiLanguage::from_tag(&value))
                 .unwrap_or(UiLanguage::English)
@@ -755,7 +807,6 @@ pub fn enters_fullscreen_on_show(configured: bool, first_show: bool, fullscreen_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
     use std::fs;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -763,7 +814,7 @@ mod tests {
     static TEMP_PATH_COUNTER: AtomicU64 = AtomicU64::new(0);
 
     fn temp_path(name: &str) -> PathBuf {
-        let mut dir = env::temp_dir();
+        let mut dir = std::env::temp_dir();
         let unique = TEMP_PATH_COUNTER.fetch_add(1, Ordering::Relaxed);
         dir.push(format!(
             "pake-util-test-{}-{}-{}",
@@ -989,19 +1040,29 @@ mod tests {
     }
 
     #[test]
-    fn download_message_falls_back_to_english_for_unknown_locale() {
-        let msg = get_download_message_with_lang(MessageType::Start, Some("fr-FR".to_string()));
-        assert_eq!(msg, "Start downloading~");
-    }
-
-    #[test]
-    fn download_message_picks_chinese_for_zh_locales() {
-        for tag in ["zh", "zh-CN", "zh-TW", "en-CN", "en-HK"] {
-            let msg = get_download_message_with_lang(MessageType::Success, Some(tag.to_string()));
-            assert_eq!(
-                msg, "下载成功，已保存到下载目录~",
-                "expected Chinese for {tag}"
-            );
+    fn page_notices_and_texts_are_there_in_all_five_languages() {
+        let english = page_texts(UiLanguage::English);
+        for language in UiLanguage::all() {
+            for message_type in [
+                MessageType::Start,
+                MessageType::Success,
+                MessageType::SuccessReveal,
+                MessageType::Failure,
+                MessageType::DirectoryFailure,
+            ] {
+                let message = download_message(message_type, language);
+                assert!(!message.is_empty());
+                // show_toast puts it between double quotes in a script.
+                assert!(!message.contains(['"', '\\', '\n']), "{message}");
+            }
+            let texts = page_texts(language);
+            for (key, value) in english.as_object().unwrap() {
+                let text = texts[key].as_str().unwrap();
+                assert!(!text.is_empty(), "{language:?} {key}");
+                if language != UiLanguage::English {
+                    assert_ne!(text, value.as_str().unwrap(), "{language:?} {key}");
+                }
+            }
         }
     }
 
@@ -1075,14 +1136,6 @@ mod tests {
             assert!(!cancel.is_empty());
             assert_ne!(confirm, cancel);
         }
-    }
-
-    #[test]
-    fn download_message_failure_localized() {
-        let en = get_download_message_with_lang(MessageType::Failure, Some("en".into()));
-        let zh = get_download_message_with_lang(MessageType::Failure, Some("zh".into()));
-        assert!(en.contains("Download failed"));
-        assert!(zh.contains("下载失败"));
     }
 
     fn compiled_configs() -> (PakeConfig, Config) {

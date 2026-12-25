@@ -122,11 +122,17 @@ function quitApp() {
 
 function copyPageAddress() {
   const address = window.location.href;
-  const write = navigator.clipboard?.writeText?.(address);
-  if (write?.catch) {
-    write.catch(() => copyTextWithSelection(address));
-  } else if (!write) {
+  const said = () =>
+    window.pakeToast?.(window.pakeConfig?.texts?.copied || "Address copied");
+  const fallback = () => {
     copyTextWithSelection(address);
+    said();
+  };
+  const write = navigator.clipboard?.writeText?.(address);
+  if (write?.then) {
+    write.then(said, fallback);
+  } else {
+    fallback();
   }
 }
 
@@ -184,9 +190,9 @@ function parseOpenUrlInput(raw) {
 
 function openUrlPrompt() {
   if (typeof window.prompt !== "function") return;
-  const message = isChineseLanguage()
-    ? "输入要打开的网址（支持 http:// 或 https:// 链接）："
-    : "Enter an http:// or https:// URL to open in this window:";
+  const message =
+    window.pakeConfig?.texts?.open_url ||
+    "Enter the web address to open in this window";
   const entered = window.prompt(message, "");
   const target = parseOpenUrlInput(entered);
   if (target) {
@@ -633,30 +639,11 @@ const PREVIEWABLE_MEDIA_EXTENSIONS = [
 // attribute, ?download / ?attachment query hints, or file extensions.
 const DOWNLOAD_PATH_PATTERNS = [];
 
-// Language detection utilities
-function getUserLanguage() {
-  return navigator.language || navigator.userLanguage;
-}
-
-function isChineseLanguage(language = getUserLanguage()) {
-  return (
-    language &&
-    (language.startsWith("zh") ||
-      language.includes("CN") ||
-      language.includes("TW") ||
-      language.includes("HK"))
-  );
-}
-
 // User notification helper. Rust download_file already shows an in-page toast
 // on failure via show_toast, so avoid raising a second Web Notification (which
 // would also increment the Dock unread badge).
 function showDownloadError(filename) {
-  const isChinese = isChineseLanguage();
-  const message = isChinese
-    ? `下载失败: ${filename}`
-    : `Download failed: ${filename}`;
-  console.error(message);
+  console.error(`Download failed: ${filename}`);
 }
 
 function getExtension(url) {
@@ -965,7 +952,6 @@ document.addEventListener("DOMContentLoaded", () => {
       params: {
         url,
         filename,
-        language: getUserLanguage(),
         user_agent: navigator.userAgent,
         page_url: window.location.href,
       },

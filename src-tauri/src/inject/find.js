@@ -30,7 +30,6 @@
     panel: null,
     input: null,
     counter: null,
-    status: null,
     matches: [],
     activeIndex: -1,
     query: "",
@@ -197,6 +196,16 @@
     return { matches, truncated: false };
   }
 
+  const texts = {
+    find: "Find",
+    find_in_page: "Find in page",
+    find_previous: "Find Previous",
+    find_next: "Find Next",
+    close: "Close",
+    no_results: "No results",
+    ...window.pakeConfig?.texts,
+  };
+
   function ensureStyle() {
     if (document.getElementById(STYLE_ID)) {
       return;
@@ -239,10 +248,6 @@
         font: inherit;
         outline: none;
       }
-      #${PANEL_ID} input:focus {
-        border-color: #3b82f6;
-        box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.16);
-      }
       #${PANEL_ID} [data-pake-find-counter] {
         flex: 0 0 auto;
         min-width: 42px;
@@ -259,19 +264,11 @@
         border-radius: 6px;
         background: transparent;
         color: #30363d;
-        font: 15px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: 18px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         cursor: pointer;
       }
       #${PANEL_ID} button:hover {
         background: rgba(0, 0, 0, 0.08);
-      }
-      #${PANEL_ID} [data-pake-find-status] {
-        position: absolute;
-        left: 10px;
-        top: calc(100% + 4px);
-        color: #d1242f;
-        font-size: 12px;
-        white-space: nowrap;
       }
       @media (prefers-color-scheme: dark) {
         #${PANEL_ID} {
@@ -345,25 +342,25 @@
     const panel = document.createElement("div");
     panel.id = PANEL_ID;
     panel.setAttribute("role", "search");
-    panel.setAttribute("aria-label", "Find in page");
+    panel.setAttribute("aria-label", texts.find_in_page);
 
     const input = document.createElement("input");
     input.type = "search";
     input.autocomplete = "off";
     input.spellcheck = false;
-    input.placeholder = "Find";
-    input.setAttribute("aria-label", "Find in page");
+    input.placeholder = texts.find;
+    input.setAttribute("aria-label", texts.find_in_page);
 
     const counter = document.createElement("span");
     counter.setAttribute("data-pake-find-counter", "");
+    counter.setAttribute("role", "status");
     counter.textContent = "0/0";
 
-    const previousButton = createButton("<", "Find Previous", () => previous());
-    const nextButton = createButton(">", "Find Next", () => next());
-    const closeButton = createButton("x", "Close Find", () => close());
-
-    const status = document.createElement("span");
-    status.setAttribute("data-pake-find-status", "");
+    const previousButton = createButton("‹", texts.find_previous, () =>
+      previous(),
+    );
+    const nextButton = createButton("›", texts.find_next, () => next());
+    const closeButton = createButton("×", texts.close, () => close());
 
     input.addEventListener("input", () => {
       debounceSearch(input.value);
@@ -387,20 +384,12 @@
       }
     });
 
-    panel.append(
-      input,
-      counter,
-      previousButton,
-      nextButton,
-      closeButton,
-      status,
-    );
+    panel.append(input, counter, previousButton, nextButton, closeButton);
     (document.body || document.documentElement).appendChild(panel);
 
     state.panel = panel;
     state.input = input;
     state.counter = counter;
-    state.status = status;
 
     return panel;
   }
@@ -522,11 +511,10 @@
 
     const total = state.matches.length;
     const active = state.activeIndex >= 0 ? state.activeIndex + 1 : 0;
-    state.counter.textContent = `${active}/${total}${state.truncated ? "+" : ""}`;
-
-    if (state.status) {
-      state.status.textContent = state.query && total === 0 ? "No results" : "";
-    }
+    state.counter.textContent =
+      state.query && total === 0
+        ? texts.no_results
+        : `${active}/${total}${state.truncated ? "+" : ""}`;
   }
 
   function runSearch(query = state.query) {

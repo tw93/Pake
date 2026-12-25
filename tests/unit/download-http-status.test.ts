@@ -40,7 +40,7 @@ describe('download HTTP status handling', () => {
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     expect(invokeSource.slice(start, end)).toMatch(
-      /show_toast\(\s*&window,\s*&get_download_message_with_lang\(\s*MessageType::DirectoryFailure,/,
+      /show_download_toast\(\s*&window,\s*MessageType::DirectoryFailure\s*\)/,
     );
   });
 
@@ -67,7 +67,7 @@ describe('download HTTP status handling', () => {
     );
     expect(failure).toContain('tokio::fs::remove_file(&file_path).await');
     expect(failure).toMatch(
-      /if disk_failure \{\s*show_toast\(\s*&window,\s*&get_download_message_with_lang\(\s*MessageType::DirectoryFailure,/,
+      /if disk_failure \{\s*show_download_toast\(\s*&window,\s*MessageType::DirectoryFailure\s*\)/,
     );
   });
 

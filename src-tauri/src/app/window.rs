@@ -3,8 +3,8 @@ use crate::app::config::{PakeConfig, WindowConfig};
 use crate::app::navigation::set_password_autosave;
 #[cfg(not(target_os = "windows"))]
 use crate::util::{
-    check_file_or_append, get_download_dir, get_download_message_with_lang,
-    sanitize_download_filename, show_toast, MessageType,
+    check_file_or_append, get_download_dir, sanitize_download_filename, show_download_toast,
+    MessageType,
 };
 use crate::util::{data_dir_name, get_data_dir};
 #[cfg(target_os = "macos")]
@@ -1494,13 +1494,7 @@ fn build_window(
                     Err(error) => {
                         eprintln!("[Pake] Failed to resolve download dir: {error}");
                         if let Some(window) = download_handle.get_webview_window(webview.label()) {
-                            show_toast(
-                                &window,
-                                &get_download_message_with_lang(
-                                    MessageType::DirectoryFailure,
-                                    None,
-                                ),
-                            );
+                            show_download_toast(&window, MessageType::DirectoryFailure);
                         }
                         return false;
                     }
@@ -1528,12 +1522,9 @@ fn build_window(
                                 eprintln!("[Pake] Failed to mark {path} as downloaded: {error}");
                             }
                         }
-                        crate::util::show_download_finished(&window, saved, None);
+                        crate::util::show_download_finished(&window, saved);
                     } else {
-                        show_toast(
-                            &window,
-                            &get_download_message_with_lang(MessageType::Failure, None),
-                        );
+                        show_download_toast(&window, MessageType::Failure);
                     }
                 }
                 true
@@ -2038,6 +2029,10 @@ fn page_config(window_config: &WindowConfig, extensions_run: bool, page_popup: b
         if page_popup {
             object.insert("page_popup".into(), true.into());
         }
+        object.insert(
+            "texts".into(),
+            crate::util::page_texts(crate::util::UiLanguage::system()),
+        );
     }
     serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
 }

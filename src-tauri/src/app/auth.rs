@@ -14,6 +14,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::ffi::c_void;
 
+use crate::util::UiLanguage;
+
 // NSURLSessionAuthChallengeDisposition values.
 const USE_CREDENTIAL: isize = 0;
 const PERFORM_DEFAULT_HANDLING: isize = 1;
@@ -79,6 +81,79 @@ fn challenge_action(
     ChallengeAction::Default
 }
 
+struct CredentialTexts {
+    title: &'static str,
+    failed_title: &'static str,
+    realm: &'static str,
+    server: &'static str,
+    incorrect: &'static str,
+    username: &'static str,
+    password: &'static str,
+    sign_in: &'static str,
+    cancel: &'static str,
+}
+
+/// The label column is 96 pt wide, so the two field names stay short.
+fn credential_texts(language: UiLanguage) -> CredentialTexts {
+    match language {
+        UiLanguage::English => CredentialTexts {
+            title: "Sign In to {host}",
+            failed_title: "Couldn't Sign In to {host}",
+            realm: "Enter the username and password for {realm}.",
+            server: "Enter the username and password for this server.",
+            incorrect: "The username or password was incorrect. Try again.",
+            username: "Username:",
+            password: "Password:",
+            sign_in: "Sign In",
+            cancel: "Cancel",
+        },
+        UiLanguage::SimplifiedChinese => CredentialTexts {
+            title: "登录 {host}",
+            failed_title: "无法登录 {host}",
+            realm: "输入 {realm} 的用户名和密码。",
+            server: "输入这个服务器的用户名和密码。",
+            incorrect: "用户名或密码不正确，再试一次。",
+            username: "用户名：",
+            password: "密码：",
+            sign_in: "登录",
+            cancel: "取消",
+        },
+        UiLanguage::TraditionalChinese => CredentialTexts {
+            title: "登入 {host}",
+            failed_title: "無法登入 {host}",
+            realm: "輸入 {realm} 的使用者名稱和密碼。",
+            server: "輸入這個伺服器的使用者名稱和密碼。",
+            incorrect: "使用者名稱或密碼不正確，再試一次。",
+            username: "名稱：",
+            password: "密碼：",
+            sign_in: "登入",
+            cancel: "取消",
+        },
+        UiLanguage::German => CredentialTexts {
+            title: "Bei {host} anmelden",
+            failed_title: "Anmeldung bei {host} fehlgeschlagen",
+            realm: "Geben Sie Benutzername und Passwort für {realm} ein.",
+            server: "Geben Sie Benutzername und Passwort für diesen Server ein.",
+            incorrect: "Benutzername oder Passwort ist falsch. Versuchen Sie es erneut.",
+            username: "Name:",
+            password: "Passwort:",
+            sign_in: "Anmelden",
+            cancel: "Abbrechen",
+        },
+        UiLanguage::French => CredentialTexts {
+            title: "Se connecter à {host}",
+            failed_title: "Connexion à {host} impossible",
+            realm: "Saisissez le nom d'utilisateur et le mot de passe pour {realm}.",
+            server: "Saisissez le nom d'utilisateur et le mot de passe de ce serveur.",
+            incorrect: "Le nom d'utilisateur ou le mot de passe est incorrect. Réessayez.",
+            username: "Nom\u{a0}:",
+            password: "Mot de passe\u{a0}:",
+            sign_in: "Se connecter",
+            cancel: "Annuler",
+        },
+    }
+}
+
 fn prompt_for_credentials(
     mtm: MainThreadMarker,
     host: &str,
@@ -86,17 +161,19 @@ fn prompt_for_credentials(
     previous_failures: usize,
 ) -> Option<(String, String)> {
     let alert = NSAlert::new(mtm);
+    let texts = credential_texts(UiLanguage::system());
     let title = if previous_failures == 0 {
-        format!("Sign In to {host}")
+        texts.title
     } else {
-        format!("Couldn't Sign In to {host}")
-    };
+        texts.failed_title
+    }
+    .replace("{host}", host);
     alert.setMessageText(&NSString::from_str(&title));
 
     let detail = match (previous_failures, realm.filter(|value| !value.is_empty())) {
-        (0, Some(realm)) => format!("Enter the username and password for {realm}."),
-        (0, None) => "Enter the username and password for this server.".to_string(),
-        _ => "The username or password was incorrect. Try again.".to_string(),
+        (0, Some(realm)) => texts.realm.replace("{realm}", realm),
+        (0, None) => texts.server.to_string(),
+        _ => texts.incorrect.to_string(),
     };
     alert.setInformativeText(&NSString::from_str(&detail));
 
@@ -104,27 +181,30 @@ fn prompt_for_credentials(
         mtm.alloc(),
         NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 70.0)),
     );
-    let username_label = NSTextField::labelWithString(&NSString::from_str("Username:"), mtm);
+    let username_label = NSTextField::labelWithString(&NSString::from_str(texts.username), mtm);
     username_label.setFrame(NSRect::new(
         NSPoint::new(FORM_LABEL_LEFT_INSET, 45.0),
-        NSSize::new(72.0, 18.0),
+        NSSize::new(96.0, 18.0),
     ));
     let username = NSTextField::initWithFrame(
         mtm.alloc(),
         NSRect::new(
-            NSPoint::new(84.0, 38.0),
+            NSPoint::new(104.0, 38.0),
             NSSize::new(FORM_FIELD_WIDTH, 28.0),
         ),
     );
     username.setControlSize(NSControlSize::Large);
-    let password_label = NSTextField::labelWithString(&NSString::from_str("Password:"), mtm);
+    let password_label = NSTextField::labelWithString(&NSString::from_str(texts.password), mtm);
     password_label.setFrame(NSRect::new(
         NSPoint::new(FORM_LABEL_LEFT_INSET, 11.0),
-        NSSize::new(72.0, 18.0),
+        NSSize::new(96.0, 18.0),
     ));
     let password = NSSecureTextField::initWithFrame(
         mtm.alloc(),
-        NSRect::new(NSPoint::new(84.0, 4.0), NSSize::new(FORM_FIELD_WIDTH, 28.0)),
+        NSRect::new(
+            NSPoint::new(104.0, 4.0),
+            NSSize::new(FORM_FIELD_WIDTH, 28.0),
+        ),
     );
     password.setControlSize(NSControlSize::Large);
     accessory.addSubview(&username_label);
@@ -132,9 +212,9 @@ fn prompt_for_credentials(
     accessory.addSubview(&password_label);
     accessory.addSubview(&password);
     alert.setAccessoryView(Some(&accessory));
-    let sign_in_button = alert.addButtonWithTitle(&NSString::from_str("Sign In"));
+    let sign_in_button = alert.addButtonWithTitle(&NSString::from_str(texts.sign_in));
     sign_in_button.setControlSize(NSControlSize::Large);
-    let cancel_button = alert.addButtonWithTitle(&NSString::from_str("Cancel"));
+    let cancel_button = alert.addButtonWithTitle(&NSString::from_str(texts.cancel));
     cancel_button.setControlSize(NSControlSize::Large);
     alert.layout();
     for button in [&sign_in_button, &cancel_button] {

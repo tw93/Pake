@@ -718,6 +718,8 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
                 // pages that have no document.location / clipboard API.
                 if let Some(url) = crate::app::window::page_url(&window) {
                     copy_text_to_pasteboard(url.as_str());
+                    let _ =
+                        window.eval("window.pakeToast?.(window.pakeConfig?.texts?.copied || \"\")");
                 }
             }
         }
