@@ -1352,6 +1352,7 @@ function buildWindowConfigOverrides(options, platform = asSupportedPlatform(proc
     const platformHideTitleBar = platform === 'darwin' ? options.hideTitleBar : false;
     const platformNavigationButtons = platform === 'darwin' ? Boolean(options.navigationButtons) : false;
     const platformHideWindowDecorations = platform !== 'darwin' ? options.hideWindowDecorations : false;
+    const resolvedTitle = options.title || (platform === 'linux' ? options.displayName : undefined);
     return {
         width: options.width,
         height: options.height,
@@ -1369,7 +1370,7 @@ function buildWindowConfigOverrides(options, platform = asSupportedPlatform(proc
         incognito: options.incognito,
         restore_last_url: options.restoreLastUrl,
         password_autosave: options.passwordAutosave,
-        title: options.title,
+        title: resolvedTitle,
         enable_wasm: options.wasm,
         start_to_tray: options.startToTray && options.showSystemTray,
         force_internal_navigation: options.forceInternalNavigation,
@@ -1538,14 +1539,14 @@ async function findLocalReference(htmlPath) {
     }
     return null;
 }
-function buildLinuxDesktopContent(name, title, linuxBinaryName) {
+function buildLinuxDesktopContent(name, title, linuxBinaryName, comment = name) {
     const chineseName = title && /[\u4e00-\u9fa5]/.test(title) ? title : null;
     return `[Desktop Entry]
 Version=1.0
 Type=Application
 Name=${name}
 ${chineseName ? `Name[zh_CN]=${chineseName}` : ''}
-Comment=${name}
+Comment=${comment}
 Exec=${linuxBinaryName}
 Icon=${linuxBinaryName}
 Categories=Network;WebBrowser;Utility;
@@ -1573,7 +1574,8 @@ async function mergeLinuxConfig(options, name, tauriConf, linuxBinaryName) {
     delete linuxBundle.deb.files;
     const linuxName = generateLinuxPackageName(name);
     const desktopFileName = `com.pake.${linuxName}.desktop`;
-    const desktopContent = buildLinuxDesktopContent(name, options.title, linuxBinaryName);
+    const desktopName = options.displayName || name;
+    const desktopContent = buildLinuxDesktopContent(desktopName, options.title, linuxBinaryName, linuxName);
     const srcAssetsDir = path.join(npmDirectory, 'src-tauri/assets');
     const srcDesktopFilePath = path.join(srcAssetsDir, desktopFileName);
     await fsExtra.ensureDir(srcAssetsDir);
@@ -3982,6 +3984,18 @@ function isValidName(name, platform) {
     const rejects = DESKTOP_NAME_REJECTS[platform === 'win32' ? 'win32' : 'other'];
     return name.search(rejects) === -1;
 }
+function resolveNamePair(rawName, platform) {
+    // macOS types an accent as a letter and a mark; the app is named by the letter.
+    const normalized = rawName?.normalize('NFC');
+    const rawDisplayName = normalized?.trim() || undefined;
+    const name = normalized && platform === 'linux'
+        ? generateLinuxPackageName(normalized)
+        : normalized;
+    return {
+        name,
+        displayName: name ? rawDisplayName : undefined,
+    };
+}
 async function handleOptions(options, url) {
     const { platform } = process;
     const isActions = process.env.GITHUB_ACTIONS;
@@ -4000,11 +4014,8 @@ async function handleOptions(options, url) {
             name = defaultName;
         }
     }
-    // macOS types an accent as a letter and a mark; the app is named by the letter.
-    name = name?.normalize('NFC');
-    if (name && platform === 'linux') {
-        name = generateLinuxPackageName(name);
-    }
+    let { name: normalizedName, displayName } = resolveNamePair(name, platform);
+    name = normalizedName;
     if (name && !isValidName(name, platform)) {
         const LINUX_NAME_ERROR = `✕ Name should only include lowercase letters, numbers, and dashes (not leading dashes). Examples: com-123-xxx, 123pan, pan123, weread, we-read, 123.`;
         const DEFAULT_NAME_ERROR = `✕ Name should only include letters, numbers, dots, dashes, and spaces (not leading dots, dashes, and spaces). Examples: 123pan, 123Pan, Pan123, weread, WeRead, WERead, we-read, We Read, Vectorizer.AI, 123.`;
@@ -4012,6 +4023,7 @@ async function handleOptions(options, url) {
         if (isActions) {
             logger.error(errorMsg);
             name = resolveAppName(url, platform);
+            displayName = name;
             logger.warn(`✼ Inside github actions, use the default name: ${name}`);
         }
         else {
@@ -4022,6 +4034,7 @@ async function handleOptions(options, url) {
     const appOptions = {
         ...options,
         name: resolvedName,
+        displayName,
         identifier: resolveIdentifier(url, options.name, options.identifier),
     };
     // --safe-domain is sugar over --internal-url-regex; an explicit regex wins.

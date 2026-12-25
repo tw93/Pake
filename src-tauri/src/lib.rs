@@ -26,6 +26,41 @@ const WEBKIT_DISABLE_COMPOSITING_MODE: &str = "WEBKIT_DISABLE_COMPOSITING_MODE";
 const WEBKIT_DMABUF_RENDERER_FORCE_SHM: &str = "WEBKIT_DMABUF_RENDERER_FORCE_SHM";
 #[cfg(target_os = "linux")]
 const GDK_BACKEND: &str = "GDK_BACKEND";
+#[cfg(target_os = "linux")]
+const APPDIR: &str = "APPDIR";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_SYSTEM_PATH_1_0: &str = "GST_PLUGIN_SYSTEM_PATH_1_0";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_SYSTEM_PATH: &str = "GST_PLUGIN_SYSTEM_PATH";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_PATH_1_0: &str = "GST_PLUGIN_PATH_1_0";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_PATH: &str = "GST_PLUGIN_PATH";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_SCANNER_1_0: &str = "GST_PLUGIN_SCANNER_1_0";
+#[cfg(target_os = "linux")]
+const GST_PLUGIN_SCANNER: &str = "GST_PLUGIN_SCANNER";
+#[cfg(target_os = "linux")]
+const HOST_GSTREAMER_PLUGIN_DIRS: &[&str] = &[
+    "/usr/lib64/gstreamer-1.0",
+    #[cfg(target_arch = "x86_64")]
+    "/usr/lib/x86_64-linux-gnu/gstreamer-1.0",
+    #[cfg(target_arch = "aarch64")]
+    "/usr/lib/aarch64-linux-gnu/gstreamer-1.0",
+    "/usr/lib/gstreamer-1.0",
+    "/usr/local/lib64/gstreamer-1.0",
+    "/usr/local/lib/gstreamer-1.0",
+];
+#[cfg(target_os = "linux")]
+const HOST_GSTREAMER_SCANNERS: &[&str] = &[
+    "/usr/libexec/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib64/gstreamer-1.0/gst-plugin-scanner",
+    #[cfg(target_arch = "x86_64")]
+    "/usr/lib/x86_64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+    #[cfg(target_arch = "aarch64")]
+    "/usr/lib/aarch64-linux-gnu/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner",
+    "/usr/lib/gstreamer-1.0/gst-plugin-scanner",
+];
 
 #[cfg(target_os = "macos")]
 use app::window::enter_configured_fullscreen;
@@ -410,11 +445,145 @@ fn apply_linux_webkit_runtime_flags() {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
+fn dir_has_shared_libraries(dir: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        if !entry.path().is_file() {
+            return false;
+        }
+        entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.ends_with(".so") || name.contains(".so."))
+    })
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn env_paths_have_plugins(value: Option<&str>) -> bool {
+    let Some(value) = value.filter(|v| !v.trim().is_empty()) else {
+        return false;
+    };
+    std::env::split_paths(value).any(|path| dir_has_shared_libraries(&path))
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_appimage_gstreamer_plugin_path(
+    appdir: Option<&str>,
+    gst_plugin_system_path_1_0: Option<&str>,
+    gst_plugin_system_path: Option<&str>,
+    gst_plugin_path_1_0: Option<&str>,
+    gst_plugin_path: Option<&str>,
+    host_candidates: &[&std::path::Path],
+) -> Option<std::path::PathBuf> {
+    if !is_non_empty_env_value(appdir) {
+        return None;
+    }
+
+    // Preserve bundled plugins (when bundleMediaFramework is enabled) and any
+    // explicit user override that already points to real GStreamer plugins.
+    if env_paths_have_plugins(gst_plugin_system_path_1_0)
+        || env_paths_have_plugins(gst_plugin_system_path)
+        || env_paths_have_plugins(gst_plugin_path_1_0)
+        || env_paths_have_plugins(gst_plugin_path)
+    {
+        return None;
+    }
+
+    // Pick only the first matching host directory so 64+32-bit multilib systems
+    // (for example Fedora/openSUSE with Steam or Wine) do not also scan 32-bit
+    // plugins in /usr/lib/gstreamer-1.0.
+    host_candidates
+        .iter()
+        .find(|candidate| dir_has_shared_libraries(candidate))
+        .map(|candidate| candidate.to_path_buf())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn resolve_appimage_gstreamer_scanner(
+    appdir: Option<&str>,
+    gst_plugin_scanner_1_0: Option<&str>,
+    gst_plugin_scanner: Option<&str>,
+    host_candidates: &[&std::path::Path],
+) -> Option<std::path::PathBuf> {
+    if !is_non_empty_env_value(appdir) {
+        return None;
+    }
+
+    let has_valid_scanner = |value: Option<&str>| {
+        value
+            .filter(|v| !v.trim().is_empty())
+            .is_some_and(|v| std::path::Path::new(v).is_file())
+    };
+    if has_valid_scanner(gst_plugin_scanner_1_0) || has_valid_scanner(gst_plugin_scanner) {
+        return None;
+    }
+
+    host_candidates
+        .iter()
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+fn apply_linux_appimage_gstreamer_env() {
+    let appdir = std::env::var(APPDIR).ok();
+    let gst_plugin_system_path_1_0 = std::env::var(GST_PLUGIN_SYSTEM_PATH_1_0).ok();
+    let gst_plugin_system_path = std::env::var(GST_PLUGIN_SYSTEM_PATH).ok();
+    let gst_plugin_path_1_0 = std::env::var(GST_PLUGIN_PATH_1_0).ok();
+    let gst_plugin_path = std::env::var(GST_PLUGIN_PATH).ok();
+    let gst_plugin_scanner_1_0 = std::env::var(GST_PLUGIN_SCANNER_1_0).ok();
+    let gst_plugin_scanner = std::env::var(GST_PLUGIN_SCANNER).ok();
+
+    let plugin_candidates: Vec<&std::path::Path> = HOST_GSTREAMER_PLUGIN_DIRS
+        .iter()
+        .map(std::path::Path::new)
+        .collect();
+    if let Some(paths) = resolve_appimage_gstreamer_plugin_path(
+        appdir.as_deref(),
+        gst_plugin_system_path_1_0.as_deref(),
+        gst_plugin_system_path.as_deref(),
+        gst_plugin_path_1_0.as_deref(),
+        gst_plugin_path.as_deref(),
+        &plugin_candidates,
+    ) {
+        std::env::set_var(GST_PLUGIN_SYSTEM_PATH_1_0, paths);
+    }
+
+    let scanner_candidates: Vec<&std::path::Path> = HOST_GSTREAMER_SCANNERS
+        .iter()
+        .map(std::path::Path::new)
+        .collect();
+    if let Some(scanner) = resolve_appimage_gstreamer_scanner(
+        appdir.as_deref(),
+        gst_plugin_scanner_1_0.as_deref(),
+        gst_plugin_scanner.as_deref(),
+        &scanner_candidates,
+    ) {
+        std::env::set_var(GST_PLUGIN_SCANNER_1_0, scanner);
+    } else if let Some(appdir) = appdir.as_deref().filter(|v| !v.trim().is_empty()) {
+        for (var_name, value) in [
+            (GST_PLUGIN_SCANNER_1_0, gst_plugin_scanner_1_0.as_deref()),
+            (GST_PLUGIN_SCANNER, gst_plugin_scanner.as_deref()),
+        ] {
+            if let Some(raw_path) = value.filter(|v| !v.trim().is_empty()) {
+                let path = std::path::Path::new(raw_path);
+                if path.starts_with(appdir) && !path.is_file() {
+                    std::env::remove_var(var_name);
+                }
+            }
+        }
+    }
+}
+
 pub fn run_app() {
     #[cfg(target_os = "linux")]
     {
         apply_linux_gdk_backend();
         apply_linux_webkit_runtime_flags();
+        apply_linux_appimage_gstreamer_env();
     }
 
     let (pake_config, tauri_config) = get_pake_config();
@@ -1114,5 +1283,200 @@ mod tests {
             Some("wayland-0"),
             None
         ));
+    }
+
+    struct TempTestDir(std::path::PathBuf);
+
+    impl TempTestDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "pake-gst-test-{}-{}-{}",
+                std::process::id(),
+                seq,
+                label
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempTestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn appimage_gstreamer_skips_outside_appimage() {
+        let dir = TempTestDir::new("outside");
+        let host_dir = dir.path().join("host-gst");
+        std::fs::create_dir_all(&host_dir).unwrap();
+        std::fs::write(host_dir.join("libgstapp.so"), b"").unwrap();
+        let candidates = [host_dir.as_path()];
+
+        assert!(
+            resolve_appimage_gstreamer_plugin_path(None, None, None, None, None, &candidates)
+                .is_none()
+        );
+        assert!(resolve_appimage_gstreamer_plugin_path(
+            Some("   "),
+            None,
+            None,
+            None,
+            None,
+            &candidates
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn appimage_gstreamer_preserves_valid_bundled_or_explicit_plugin_paths() {
+        let dir = TempTestDir::new("preserve");
+        let bundled_dir = dir.path().join("bundled-gst");
+        let host_dir = dir.path().join("host-gst");
+        std::fs::create_dir_all(&bundled_dir).unwrap();
+        std::fs::create_dir_all(&host_dir).unwrap();
+        std::fs::write(bundled_dir.join("libgstcoreelements.so"), b"").unwrap();
+        std::fs::write(host_dir.join("libgstapp.so"), b"").unwrap();
+        let bundled = bundled_dir.to_str().unwrap();
+        let candidates = [host_dir.as_path()];
+
+        assert!(resolve_appimage_gstreamer_plugin_path(
+            Some("/tmp/appdir"),
+            Some(bundled),
+            None,
+            None,
+            None,
+            &candidates
+        )
+        .is_none());
+        assert!(resolve_appimage_gstreamer_plugin_path(
+            Some("/tmp/appdir"),
+            None,
+            Some(bundled),
+            None,
+            None,
+            &candidates
+        )
+        .is_none());
+        assert!(resolve_appimage_gstreamer_plugin_path(
+            Some("/tmp/appdir"),
+            None,
+            None,
+            Some(bundled),
+            None,
+            &candidates
+        )
+        .is_none());
+        assert!(resolve_appimage_gstreamer_plugin_path(
+            Some("/tmp/appdir"),
+            None,
+            None,
+            None,
+            Some(bundled),
+            &candidates
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn appimage_gstreamer_falls_back_to_host_plugins_when_appdir_path_is_missing_or_empty() {
+        let dir = TempTestDir::new("fallback");
+        let empty_appdir_gst = dir.path().join("appdir/usr/lib/gstreamer-1.0");
+        let missing_appdir_gst = dir.path().join("appdir/missing");
+        let empty_host_dir = dir.path().join("host-empty");
+        let missing_host_dir = dir.path().join("host-missing");
+        let host_dir = dir.path().join("host-lib64-gst");
+        std::fs::create_dir_all(&empty_appdir_gst).unwrap();
+        std::fs::create_dir_all(&empty_host_dir).unwrap();
+        std::fs::create_dir_all(&host_dir).unwrap();
+        std::fs::write(host_dir.join("libgstapp.so.1"), b"").unwrap();
+        let candidates = [
+            missing_host_dir.as_path(),
+            empty_host_dir.as_path(),
+            host_dir.as_path(),
+        ];
+
+        for broken in [None, missing_appdir_gst.to_str(), empty_appdir_gst.to_str()] {
+            let resolved = resolve_appimage_gstreamer_plugin_path(
+                Some("/tmp/appdir"),
+                broken,
+                None,
+                None,
+                None,
+                &candidates,
+            );
+            assert_eq!(resolved, Some(host_dir.clone()));
+        }
+    }
+
+    #[test]
+    fn appimage_gstreamer_prefers_first_matching_host_dir_for_multilib() {
+        let dir = TempTestDir::new("multilib");
+        let lib64_dir = dir.path().join("lib64/gstreamer-1.0");
+        let lib32_dir = dir.path().join("lib/gstreamer-1.0");
+        std::fs::create_dir_all(&lib64_dir).unwrap();
+        std::fs::create_dir_all(&lib32_dir).unwrap();
+        std::fs::write(lib64_dir.join("libgstpipewire.so"), b"").unwrap();
+        std::fs::write(lib32_dir.join("libgstpulseaudio.so"), b"").unwrap();
+        let candidates = [lib64_dir.as_path(), lib32_dir.as_path()];
+
+        let resolved = resolve_appimage_gstreamer_plugin_path(
+            Some("/tmp/appdir"),
+            None,
+            None,
+            None,
+            None,
+            &candidates,
+        );
+        assert_eq!(resolved, Some(lib64_dir));
+    }
+
+    #[test]
+    fn appimage_gstreamer_resolves_host_scanner_when_missing_or_broken() {
+        let dir = TempTestDir::new("scanner");
+        let existing_bundled = dir.path().join("bundled-scanner");
+        let missing_bundled = dir.path().join("missing-scanner");
+        let host_scanner = dir.path().join("host-scanner");
+        let missing_host = dir.path().join("missing-host-scanner");
+        std::fs::write(&existing_bundled, b"").unwrap();
+        std::fs::write(&host_scanner, b"").unwrap();
+        let candidates = [missing_host.as_path(), host_scanner.as_path()];
+
+        assert!(resolve_appimage_gstreamer_scanner(None, None, None, &candidates).is_none());
+        assert!(resolve_appimage_gstreamer_scanner(
+            Some("/tmp/appdir"),
+            existing_bundled.to_str(),
+            None,
+            &candidates
+        )
+        .is_none());
+        assert!(resolve_appimage_gstreamer_scanner(
+            Some("/tmp/appdir"),
+            None,
+            existing_bundled.to_str(),
+            &candidates
+        )
+        .is_none());
+        assert_eq!(
+            resolve_appimage_gstreamer_scanner(
+                Some("/tmp/appdir"),
+                missing_bundled.to_str(),
+                None,
+                &candidates
+            ),
+            Some(host_scanner.clone())
+        );
+        assert_eq!(
+            resolve_appimage_gstreamer_scanner(Some("/tmp/appdir"), None, None, &candidates),
+            Some(host_scanner)
+        );
     }
 }

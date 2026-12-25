@@ -47,6 +47,8 @@ export function buildWindowConfigOverrides(
     platform === 'darwin' ? Boolean(options.navigationButtons) : false;
   const platformHideWindowDecorations =
     platform !== 'darwin' ? options.hideWindowDecorations : false;
+  const resolvedTitle =
+    options.title || (platform === 'linux' ? options.displayName : undefined);
   return {
     width: options.width,
     height: options.height,
@@ -64,7 +66,7 @@ export function buildWindowConfigOverrides(
     incognito: options.incognito,
     restore_last_url: options.restoreLastUrl,
     password_autosave: options.passwordAutosave,
-    title: options.title,
+    title: resolvedTitle,
     enable_wasm: options.wasm,
     start_to_tray: options.startToTray && options.showSystemTray,
     force_internal_navigation: options.forceInternalNavigation,
@@ -286,6 +288,7 @@ export function buildLinuxDesktopContent(
   name: string,
   title: string | undefined,
   linuxBinaryName: string,
+  comment = name,
 ): string {
   const chineseName = title && /[\u4e00-\u9fa5]/.test(title) ? title : null;
 
@@ -294,7 +297,7 @@ Version=1.0
 Type=Application
 Name=${name}
 ${chineseName ? `Name[zh_CN]=${chineseName}` : ''}
-Comment=${name}
+Comment=${comment}
 Exec=${linuxBinaryName}
 Icon=${linuxBinaryName}
 Categories=Network;WebBrowser;Utility;
@@ -335,10 +338,12 @@ async function mergeLinuxConfig(
 
   const linuxName = generateLinuxPackageName(name);
   const desktopFileName = `com.pake.${linuxName}.desktop`;
+  const desktopName = options.displayName || name;
   const desktopContent = buildLinuxDesktopContent(
-    name,
+    desktopName,
     options.title,
     linuxBinaryName,
+    linuxName,
   );
 
   const srcAssetsDir = path.join(npmDirectory, 'src-tauri/assets');

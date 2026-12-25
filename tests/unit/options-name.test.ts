@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { isValidName, resolveLocalAppName } from '@/options/index';
+import {
+  isValidName,
+  resolveLocalAppName,
+  resolveNamePair,
+} from '@/options/index';
 
 describe('option name validation', () => {
   it('allows dots inside macOS and Windows app names', () => {
@@ -59,5 +63,21 @@ describe('local app name resolution', () => {
     expect(resolveLocalAppName('/tmp/Vectorizer.AI.html', 'linux')).toBe(
       'vectorizer-ai',
     );
+  });
+});
+
+describe('resolveNamePair', () => {
+  it('preserves displayName while normalizing Linux package name', () => {
+    expect(resolveNamePair('Example App', 'linux')).toEqual({
+      name: 'example-app',
+      displayName: 'Example App',
+    });
+  });
+
+  it('drops displayName when normalization leaves no package name', () => {
+    expect(resolveNamePair('!!!', 'linux')).toEqual({
+      name: '',
+      displayName: undefined,
+    });
   });
 });

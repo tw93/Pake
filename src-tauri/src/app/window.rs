@@ -697,6 +697,33 @@ mod popup_position_tests {
     }
 
     #[test]
+    fn configured_window_title_prefers_explicit_title_over_product_name() {
+        use super::configured_window_title;
+        assert_eq!(
+            configured_window_title(Some("Example App"), Some("example-app"), false),
+            "Example App"
+        );
+        assert_eq!(
+            configured_window_title(Some("Example App"), Some("example-app"), true),
+            "Example App"
+        );
+        assert_eq!(
+            configured_window_title(None, Some("example-app"), false),
+            "example-app"
+        );
+        assert_eq!(
+            configured_window_title(Some(""), Some("example-app"), false),
+            "example-app"
+        );
+        assert_eq!(configured_window_title(None, Some("example-app"), true), "");
+        assert_eq!(
+            configured_window_title(Some(""), Some("example-app"), true),
+            ""
+        );
+        assert_eq!(configured_window_title(None, None, false), "");
+    }
+
+    #[test]
     fn a_popup_larger_than_the_work_area_starts_at_its_corner() {
         let popup = (-100.0, -100.0, 4000.0, 3000.0);
         assert_eq!(
@@ -1108,13 +1135,11 @@ fn build_window(
     let config_script = format!("{config_script}; window.pakeNativeDownloads = true;");
 
     // Platform-specific title: macOS prefers empty, others fallback to product name
-    let effective_title = window_config.title.as_deref().unwrap_or_else(|| {
-        if cfg!(target_os = "macos") {
-            ""
-        } else {
-            tauri_config.product_name.as_deref().unwrap_or("")
-        }
-    });
+    let effective_title = configured_window_title(
+        window_config.title.as_deref(),
+        tauri_config.product_name.as_deref(),
+        cfg!(target_os = "macos"),
+    );
 
     #[cfg(target_os = "windows")]
     let dynamic_windows_ua = uses_default_windows_user_agent(user_agent);
@@ -1395,7 +1420,7 @@ fn build_window(
         let is_page_popup = new_window_features.is_some();
         let configured_url = window_config.url.clone();
         let configured_url_type = window_config.url_type.clone();
-        let default_title = tauri_config.product_name.clone().unwrap_or_default();
+        let default_title = effective_title.to_string();
         window_builder = window_builder.on_document_title_changed(move |window, title| {
             if !is_page_popup && window.label() == "pake" {
                 crate::app::invoke::sync_title_unread_badge(
@@ -1425,7 +1450,7 @@ fn build_window(
                 }
                 return;
             }
-            if !default_title.is_empty() {
+            if window.title().as_deref().ok() != Some(default_title.as_str()) {
                 let _ = window.set_title(&default_title);
             }
         });
@@ -2201,6 +2226,20 @@ pub fn foreign_host_title(
     }
 }
 
+fn configured_window_title<'a>(
+    title: Option<&'a str>,
+    product_name: Option<&'a str>,
+    is_macos: bool,
+) -> &'a str {
+    title.filter(|value| !value.is_empty()).unwrap_or_else(|| {
+        if is_macos {
+            ""
+        } else {
+            product_name.unwrap_or("")
+        }
+    })
+}
+
 pub fn sync_window_host_title(window: &WebviewWindow, current_url: &Url) {
     let Some(state) = window.app_handle().try_state::<MultiWindowState>() else {
         return;
@@ -2214,10 +2253,13 @@ pub fn sync_window_host_title(window: &WebviewWindow, current_url: &Url) {
     {
         let _ = window.set_title(&host_title);
     } else if !window.label().starts_with(POPUP_WINDOW_LABEL_PREFIX) {
-        if let Some(default_title) = state.tauri_config.product_name.as_deref() {
-            if !default_title.is_empty() && current_title.contains(" · ") {
-                let _ = window.set_title(default_title);
-            }
+        let default_title = configured_window_title(
+            win_cfg.title.as_deref(),
+            state.tauri_config.product_name.as_deref(),
+            cfg!(target_os = "macos"),
+        );
+        if current_title.contains(" · ") {
+            let _ = window.set_title(default_title);
         }
     }
 }
