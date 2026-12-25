@@ -4,13 +4,16 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 
 if (process.platform !== "darwin") {
   throw new Error("This native IPC fixture currently requires macOS.");
 }
 const repo = process.cwd();
+// A built runtime template (.app) to probe instead of building the CLI's app,
+// for a Mac without a Rust toolchain.
+const template = process.env.PAKE_PROBE_TEMPLATE;
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "pake-ipc-security-"));
 const fixture = path.join(root, "fixture");
 const downloads = path.join(root, "downloads");
@@ -69,6 +72,17 @@ function page(stage, origin) {
   // for a user gesture as a browser does; tests/browser/fullscreen.mjs holds
   // the polyfill to leaving the player alone when this is denied.
   results.fullscreen = await check("plugin:window|set_fullscreen", {label: "pake", value: true});
+  // Without IPC, zoom goes out as a new window the native side answers and
+  // never builds; an address with a wrong token is answered with nothing.
+  const settle = () => new Promise(resolve => setTimeout(resolve, 700));
+  const width = () => document.documentElement.clientWidth;
+  results.widths = [width()];
+  await window.__PAKE_NATIVE__.core.setZoom(200).catch(error => { results.zoomRequest = String(error); });
+  await settle();
+  results.widths.push(width());
+  results.forged = window.open("https://native.pake.invalid/forged/zoom?value=50") === null;
+  await settle();
+  results.widths.push(width());
   `
       : ""
   }
@@ -113,12 +127,35 @@ async function server(stage) {
   return { server, origin };
 }
 
-const attacker = await server("attacker");
-attackerOrigin = attacker.origin;
-const entry = await server("entry");
-entryOrigin = entry.origin;
-try {
-  await fs.mkdir(fixture);
+async function configure(directory) {
+  const pake = JSON.parse(
+    await fs.readFile(path.join(directory, "pake.json"), "utf8"),
+  );
+  pake.windows[0].url = entry.origin;
+  pake.windows[0].url_type = "web";
+  pake.download_dir = downloads;
+  pake.system_tray.macos = false;
+  return pake;
+}
+
+async function runtimeFixture(source) {
+  const bundle = path.join(fixture, "PakeSecurityProbe.app");
+  execFileSync("/usr/bin/ditto", [source, bundle]);
+  const runtime = path.join(bundle, "Contents", "Resources", "pake-runtime");
+  await fs.mkdir(runtime, { recursive: true });
+  await fs.writeFile(
+    path.join(runtime, "pake.json"),
+    JSON.stringify(await configure(path.join(repo, "src-tauri"))),
+  );
+  await fs.writeFile(
+    path.join(runtime, "app.json"),
+    JSON.stringify({ identifier, productName: "PakeSecurityProbe" }),
+  );
+  const [executable] = await fs.readdir(path.join(bundle, "Contents", "MacOS"));
+  return path.join(bundle, "Contents", "MacOS", executable);
+}
+
+async function compiledFixture() {
   await fs.cp(path.join(repo, "src-tauri"), path.join(fixture, "src-tauri"), {
     recursive: true,
     filter: (file) => {
@@ -136,13 +173,7 @@ try {
   );
   await fs.mkdir(path.join(fixture, "dist"));
   await fs.writeFile(path.join(fixture, "dist", "index.html"), "IPC fixture");
-  const pake = JSON.parse(
-    await fs.readFile(path.join(fixture, "src-tauri", "pake.json")),
-  );
-  pake.windows[0].url = entry.origin;
-  pake.windows[0].url_type = "web";
-  pake.download_dir = downloads;
-  pake.system_tray.macos = false;
+  const pake = await configure(path.join(fixture, "src-tauri"));
   const tauri = JSON.parse(
     await fs.readFile(path.join(fixture, "src-tauri", "tauri.conf.json")),
   );
@@ -177,10 +208,20 @@ try {
     console.error(await fs.readFile(path.join(root, "build.log"), "utf8"));
     throw new Error(`Native fixture build failed with exit code ${exitCode}`);
   }
+  return path.join(repo, "src-tauri", "target", "debug", "pake");
+}
+
+const attacker = await server("attacker");
+attackerOrigin = attacker.origin;
+const entry = await server("entry");
+entryOrigin = entry.origin;
+try {
+  await fs.mkdir(fixture);
+  const executable = template
+    ? await runtimeFixture(template)
+    : await compiledFixture();
   console.log("Running real macOS WebView origin probes...");
-  app = spawn(path.join(repo, "src-tauri", "target", "debug", "pake"), [], {
-    stdio: "ignore",
-  });
+  app = spawn(executable, [], { stdio: "ignore" });
   const deadline = Date.now() + 45_000;
   while (!reports.has("attacker") && Date.now() < deadline) {
     if (app.exitCode !== null)
@@ -239,7 +280,21 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+  const [plain, zoomed, forged] = untrusted.widths;
+  assert.equal(untrusted.zoomRequest, undefined);
+  assert.ok(
+    Math.abs(zoomed - plain / 2) <= 2,
+    `zoom without IPC: ${untrusted.widths}`,
+  );
+  assert.equal(untrusted.forged, true, "a forged page request got a window");
+  assert.equal(forged, zoomed, "a forged page request changed the zoom");
   for (const file of ["native.txt", "native-cross.txt"]) {
+    const mark = execFileSync(
+      "/usr/bin/xattr",
+      ["-p", "com.apple.quarantine", path.join(downloads, file)],
+      { encoding: "utf8" },
+    );
+    assert.match(mark, /^[0-9a-f]{4};/, `${file} is not marked as downloaded`);
     assert.equal(
       await fs.readFile(path.join(downloads, file), "utf8"),
       "pake-native-browser-download",
@@ -261,7 +316,7 @@ try {
     await assert.rejects(fs.stat(file), { code: "ENOENT" });
   }
   console.log(
-    "Native IPC PASS: download UA, Referer and HttpOnly cookies match the webview; entry commands and window.print work, cross-origin commands are denied, browser downloads survive denied IPC, an untrusted origin cannot make the window full screen, traversal remains inside Downloads.",
+    "Native IPC PASS: download UA, Referer and HttpOnly cookies match the webview; entry commands and window.print work, cross-origin commands are denied, browser downloads survive denied IPC, an untrusted origin cannot make the window full screen, zoom works there without IPC, both browser downloads are quarantined, traversal remains inside Downloads.",
   );
 } finally {
   if (app && app.exitCode === null) {

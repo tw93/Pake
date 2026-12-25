@@ -1190,7 +1190,7 @@ async fn finish_download(file: &mut tokio::fs::File, path: &str) -> std::io::Res
 /// Sets `com.apple.quarantine` for Gatekeeper. Launch Services fills in the
 /// flags, time, agent and event id; the address is left out.
 #[cfg(target_os = "macos")]
-fn mark_downloaded(path: &str) -> Result<(), String> {
+pub(crate) fn mark_downloaded(path: &str) -> Result<(), String> {
     use objc2_foundation::{
         ns_string, NSDictionary, NSString, NSURLQuarantinePropertiesKey, NSURL,
     };

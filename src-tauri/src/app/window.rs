@@ -1520,6 +1520,14 @@ fn build_window(
                     .or_else(|| download_handle.get_webview_window("pake"));
                 if let Some(window) = toast_window {
                     if success {
+                        // The engine saves the file without the mark a browser
+                        // leaves; Pake's own downloader sets the same one.
+                        #[cfg(target_os = "macos")]
+                        if let Some(path) = saved.as_deref().and_then(|path| path.to_str()) {
+                            if let Err(error) = crate::app::invoke::mark_downloaded(path) {
+                                eprintln!("[Pake] Failed to mark {path} as downloaded: {error}");
+                            }
+                        }
                         crate::util::show_download_finished(&window, saved, None);
                     } else {
                         show_toast(
@@ -1741,14 +1749,6 @@ fn build_window(
         eprintln!("[Pake] Failed to access WKWebView for its script dialogs: {error}");
     }
 
-    // WKWebView refuses WebAuthn in this app, so the runtime answers passkey.js itself.
-    #[cfg(target_os = "macos")]
-    if crate::app::passkey::enabled(
-        window_config.incognito,
-        window_config.ignore_certificate_errors,
-    ) {
-        if let Ok(directory) = app.path().app_data_dir() {
-            let store = directory.join(crate::app::passkey::STORE_FILE);
     #[cfg(target_os = "macos")]
     {
         // A local app's pages are served from `tauri://localhost`.
@@ -1766,6 +1766,14 @@ fn build_window(
         }
     }
 
+    // WKWebView refuses WebAuthn in this app, so the runtime answers passkey.js itself.
+    #[cfg(target_os = "macos")]
+    if crate::app::passkey::enabled(
+        window_config.incognito,
+        window_config.ignore_certificate_errors,
+    ) {
+        if let Ok(directory) = app.path().app_data_dir() {
+            let store = directory.join(crate::app::passkey::STORE_FILE);
             if let Err(error) = window.with_webview(move |webview| {
                 crate::app::passkey::install(&webview, store);
             }) {
