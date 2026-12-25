@@ -19,6 +19,28 @@ describe('option name validation', () => {
   });
 });
 
+describe('names outside ASCII and Chinese', () => {
+  it('accepts every script on macOS', () => {
+    for (const name of ['Café', 'Über', 'ゲーム', '메모', 'Почта']) {
+      expect(isValidName(name, 'darwin')).toBe(true);
+    }
+    expect(isValidName('a/b', 'darwin')).toBe(false);
+    expect(isValidName('"quoted"', 'darwin')).toBe(false);
+  });
+
+  it('accepts on Windows what the installer code page can hold', () => {
+    expect(isValidName('Café', 'win32')).toBe(true);
+    expect(isValidName('微信读书', 'win32')).toBe(true);
+    expect(isValidName('ゲーム', 'win32')).toBe(false);
+  });
+
+  it('keeps a local file its own name', () => {
+    expect(resolveLocalAppName('/tmp/Cafe\u0301.html', 'darwin')).toBe('Café');
+    expect(resolveLocalAppName('/tmp/ゲーム.html', 'linux')).toBe('ゲーム');
+    expect(isValidName('ゲーム', 'linux')).toBe(true);
+  });
+});
+
 describe('local app name resolution', () => {
   it('preserves dots in local file names on macOS and Windows', () => {
     expect(resolveLocalAppName('/tmp/Vectorizer.AI.html', 'darwin')).toBe(

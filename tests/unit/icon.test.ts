@@ -106,6 +106,45 @@ it('does not try another favicon source after the build is cancelled', async () 
   }
 });
 
+it('starts the next favicon source while a slow one is still waiting', async () => {
+  const asked: string[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: { signal: AbortSignal }) => {
+      asked.push(url);
+      if (asked.length > 2) return new Response('', { status: 404 });
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () =>
+          reject(new Error('timed out')),
+        );
+      });
+    }),
+  );
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let done = false;
+    void handleIcon(
+      {
+        ...DEFAULT_PAKE_OPTIONS,
+        name: 'SlowProbe',
+        identifier: 'com.pake.slowprobe',
+      },
+      'https://example.com',
+    ).then(() => (done = true));
+    let waited = 0;
+    while (!done && waited < 120_000) {
+      await vi.advanceTimersByTimeAsync(500);
+      waited += 500;
+    }
+    expect(done).toBe(true);
+    // Two dead sources of 15 seconds each, waited out side by side.
+    expect(waited).toBeLessThanOrEqual(20_000);
+    expect(asked.length).toBeGreaterThan(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

@@ -19,6 +19,14 @@ function resolveAppName(name: string, platform: NodeJS.Platform): string {
   return platform !== 'linux' ? capitalizeFirstLetter(domain) : domain;
 }
 
+// The Windows installer is written in one code page, 1252 by default, which
+// holds western accents and no kana or hangul; Chinese was accepted already.
+const DESKTOP_NAME_REJECTS = {
+  win32:
+    /[^a-zA-Z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u4e00-\u9fff .-]/gu,
+  other: /[^\p{L}\p{M}\p{N} .-]/gu,
+};
+
 export function resolveLocalAppName(
   filePath: string,
   platform: NodeJS.Platform,
@@ -28,7 +36,8 @@ export function resolveLocalAppName(
     return generateLinuxPackageName(baseName) || 'pake-app';
   }
   const normalized = baseName
-    .replace(/[^a-zA-Z0-9\u4e00-\u9fff .-]/g, '')
+    .normalize('NFC')
+    .replace(DESKTOP_NAME_REJECTS[platform === 'win32' ? 'win32' : 'other'], '')
     .replace(/^[ .-]+/, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -38,9 +47,13 @@ export function resolveLocalAppName(
 export function isValidName(name: string, platform: NodeJS.Platform): boolean {
   const reg =
     platform === 'linux'
-      ? /^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff-]*$/
-      : /^[a-zA-Z0-9\u4e00-\u9fff][a-zA-Z0-9\u4e00-\u9fff .-]*$/;
-  return !!name && reg.test(name);
+      ? /^[\p{Ll}\p{Lo}\p{Lm}\p{N}][\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}-]*$/u
+      : /^[^ .-]/u;
+  if (!name || !reg.test(name)) return false;
+  if (platform === 'linux') return true;
+  const rejects =
+    DESKTOP_NAME_REJECTS[platform === 'win32' ? 'win32' : 'other'];
+  return name.search(rejects) === -1;
 }
 
 export default async function handleOptions(
@@ -64,6 +77,9 @@ export default async function handleOptions(
       name = defaultName;
     }
   }
+
+  // macOS types an accent as a letter and a mark; the app is named by the letter.
+  name = name?.normalize('NFC');
 
   if (name && platform === 'linux') {
     name = generateLinuxPackageName(name);

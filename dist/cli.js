@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import http from 'node:http';
 import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
@@ -888,11 +889,14 @@ function getSafeAppName(name) {
     return generateSafeFilename(name).toLowerCase();
 }
 function generateLinuxPackageName(name) {
-    return name
+    const dashed = (rejects) => name
         .toLowerCase()
-        .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
+        .replace(rejects, '-')
         .replace(/^-+|-+$/g, '')
         .replace(/-+/g, '-');
+    // Letters of other scripts are kept only when nothing else would be left:
+    // the package name is the app's identity, so names that already had one keep it.
+    return dashed(/[^a-z0-9\u4e00-\u9fff]+/g) || dashed(/[^\p{L}\p{M}\p{N}]+/gu);
 }
 function generateIdentifierSafeName(name) {
     const cleaned = name.replace(/[^a-zA-Z0-9\u4e00-\u9fff]/g, '').toLowerCase();
@@ -1507,12 +1511,32 @@ async function handleLocalFile(url, useLocalFile, tauriConf) {
             await fsExtra.copy(distDir, distBakDir);
         }
         await fsExtra.copy(url, path.join(distDir, fileName));
+        const missing = await findLocalReference(url);
+        if (missing) {
+            logger.warn(`✼ ${fileName} loads ${missing}, which is not packaged. Add --use-local-file to package its whole folder.`);
+        }
     }
     else {
         await stageLocalTree(path.dirname(url));
     }
     tauriConf.pake.windows[0].url = fileName;
     tauriConf.pake.windows[0].url_type = 'local';
+}
+/** The first file beside a local page that the page loads, or null. */
+async function findLocalReference(htmlPath) {
+    const html = await fsExtra.readFile(htmlPath, 'utf-8');
+    const references = html.matchAll(/<(?:script|link|img|iframe|source|video|audio)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/gi);
+    for (const [, reference] of references) {
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference))
+            continue;
+        const file = reference.replace(/[?#].*$/, '');
+        if (!file)
+            continue;
+        if (await fsExtra.pathExists(path.join(path.dirname(htmlPath), file))) {
+            return file;
+        }
+    }
+    return null;
 }
 function buildLinuxDesktopContent(name, title, linuxBinaryName) {
     const chineseName = title && /[\u4e00-\u9fa5]/.test(title) ? title : null;
@@ -3351,6 +3375,9 @@ const ICON_CONFIG = {
         ci: 5000,
         default: 15000,
     },
+    // How long a source may keep the next one waiting. A blocked service used to
+    // hold every later one for its whole timeout, two minutes in all.
+    headStart: 2500,
 };
 const PLATFORM_CONFIG = {
     win: { format: '.ico', sizes: [...WIN_STANDARD_ICO_SIZES] },
@@ -3766,37 +3793,58 @@ async function detectDownloadedIconExtension(response, arrayBuffer, iconUrl) {
     }
     return null;
 }
-async function resolveIconFromUrl(iconUrl, appName, downloadTimeout) {
-    const iconPath = await downloadIcon(iconUrl, false, downloadTimeout);
-    if (!iconPath) {
-        return null;
-    }
-    const convertedPath = await convertIconFormat(iconPath, appName);
-    if (!convertedPath) {
-        return null;
-    }
-    return await copyWindowsIconIfNeeded(convertedPath, appName);
-}
 async function tryResolveIconSource(source, domain, appName, downloadTimeout) {
     const iconUrls = source === 'dashboard'
         ? generateDashboardIconUrls(appName)
         : generateIconServiceUrls(domain);
-    for (const iconUrl of iconUrls) {
+    const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
+    const convert = async (download, iconUrl) => {
         try {
-            const resolvedPath = await resolveIconFromUrl(iconUrl, appName, downloadTimeout);
-            if (resolvedPath) {
-                return resolvedPath;
-            }
+            const iconPath = await download;
+            const converted = iconPath && (await convertIconFormat(iconPath, appName));
+            return converted
+                ? await copyWindowsIconIfNeeded(converted, appName)
+                : null;
         }
         catch (error) {
             throwIfBuildCancelled();
             if (error instanceof Error) {
-                const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
                 logger.debug(`${label} ${iconUrl} failed: ${error.message}`);
             }
+            return null;
         }
+    };
+    const slow = [];
+    for (const iconUrl of iconUrls) {
+        const download = downloadIcon(iconUrl, false, downloadTimeout);
+        if (!(await settlesWithin(download, ICON_CONFIG.headStart))) {
+            slow.push([download, iconUrl]);
+            continue;
+        }
+        const icon = await convert(download, iconUrl);
+        if (icon)
+            return icon;
+    }
+    for (const [download, iconUrl] of slow) {
+        const icon = await convert(download, iconUrl);
+        if (icon)
+            return icon;
     }
     return null;
+}
+/** Whether `task` ends, either way, before `milliseconds` pass. */
+async function settlesWithin(task, milliseconds) {
+    let timer;
+    const waited = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), milliseconds);
+    });
+    const settled = task.then(() => true, () => true);
+    try {
+        return await Promise.race([settled, waited]);
+    }
+    finally {
+        clearTimeout(timer);
+    }
 }
 /**
  * Attempts to fetch favicon from website
@@ -3904,13 +3952,20 @@ function resolveAppName(name, platform) {
     const domain = getDomain(name) || 'pake';
     return platform !== 'linux' ? capitalizeFirstLetter(domain) : domain;
 }
+// The Windows installer is written in one code page, 1252 by default, which
+// holds western accents and no kana or hangul; Chinese was accepted already.
+const DESKTOP_NAME_REJECTS = {
+    win32: /[^a-zA-Z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u00ff\u4e00-\u9fff .-]/gu,
+    other: /[^\p{L}\p{M}\p{N} .-]/gu,
+};
 function resolveLocalAppName(filePath, platform) {
     const baseName = path.parse(filePath).name || 'pake-app';
     if (platform === 'linux') {
         return generateLinuxPackageName(baseName) || 'pake-app';
     }
     const normalized = baseName
-        .replace(/[^a-zA-Z0-9\u4e00-\u9fff .-]/g, '')
+        .normalize('NFC')
+        .replace(DESKTOP_NAME_REJECTS[platform === 'win32' ? 'win32' : 'other'], '')
         .replace(/^[ .-]+/, '')
         .replace(/\s+/g, ' ')
         .trim();
@@ -3918,9 +3973,14 @@ function resolveLocalAppName(filePath, platform) {
 }
 function isValidName(name, platform) {
     const reg = platform === 'linux'
-        ? /^[a-z0-9\u4e00-\u9fff][a-z0-9\u4e00-\u9fff-]*$/
-        : /^[a-zA-Z0-9\u4e00-\u9fff][a-zA-Z0-9\u4e00-\u9fff .-]*$/;
-    return !!name && reg.test(name);
+        ? /^[\p{Ll}\p{Lo}\p{Lm}\p{N}][\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}-]*$/u
+        : /^[^ .-]/u;
+    if (!name || !reg.test(name))
+        return false;
+    if (platform === 'linux')
+        return true;
+    const rejects = DESKTOP_NAME_REJECTS[platform === 'win32' ? 'win32' : 'other'];
+    return name.search(rejects) === -1;
 }
 async function handleOptions(options, url) {
     const { platform } = process;
@@ -3940,6 +4000,8 @@ async function handleOptions(options, url) {
             name = defaultName;
         }
     }
+    // macOS types an accent as a letter and a mark; the app is named by the letter.
+    name = name?.normalize('NFC');
     if (name && platform === 'linux') {
         name = generateLinuxPackageName(name);
     }
@@ -4393,6 +4455,12 @@ function classifyError(error, phase) {
         hint: null,
     };
 }
+// Node's fetch ignores HTTP_PROXY and HTTPS_PROXY by itself, so icons never
+// loaded behind a proxy that the build's own downloads went through. Node 24.14
+// and later can turn it on; on an older one NODE_USE_ENV_PROXY=1 may.
+function followSystemProxy() {
+    http.setGlobalProxyFromEnv?.();
+}
 async function checkUpdateTips() {
     updateNotifier({ pkg: packageJson, updateCheckInterval: 1000 * 60 }).notify({
         isGlobal: true,
@@ -4403,6 +4471,7 @@ program.action(async (urlArg, options) => {
     if (jsonMode) {
         enableMachineMode();
     }
+    followSystemProxy();
     let phase = 'input';
     let appName = null;
     let url = urlArg;

@@ -100,7 +100,7 @@ The table lists the common options, `pake --help` shows every option, and each o
 
 #### [name]
 
-Specify the application name. If not provided, you will be prompted to enter it. English names work best, and names with spaces are handled per platform:
+Specify the application name. If not provided, you will be prompted to enter it. Letters of any language work on macOS; the Windows installer takes English, western accents and Chinese. Names with spaces are handled per platform:
 
 - **Windows/macOS**: Preserves spaces and case (e.g., `"Google Translate"`)
 - **Linux**: Converts to lowercase with hyphens (e.g., `"google-translate"`)

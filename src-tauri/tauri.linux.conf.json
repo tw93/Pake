@@ -4,7 +4,7 @@
     "active": true,
     "linux": {
       "deb": {
-        "depends": ["curl", "wget"]
+        "depends": []
       }
     },
     "targets": ["deb", "appimage"]

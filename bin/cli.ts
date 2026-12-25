@@ -1,3 +1,4 @@
+import http from 'node:http';
 import log from 'loglevel';
 import chalk from 'chalk';
 import updateNotifier from 'update-notifier';
@@ -82,6 +83,15 @@ function classifyError(
   };
 }
 
+// Node's fetch ignores HTTP_PROXY and HTTPS_PROXY by itself, so icons never
+// loaded behind a proxy that the build's own downloads went through. Node 24.14
+// and later can turn it on; on an older one NODE_USE_ENV_PROXY=1 may.
+function followSystemProxy() {
+  (
+    http as typeof http & { setGlobalProxyFromEnv?: () => unknown }
+  ).setGlobalProxyFromEnv?.();
+}
+
 async function checkUpdateTips() {
   updateNotifier({ pkg: packageJson, updateCheckInterval: 1000 * 60 }).notify({
     isGlobal: true,
@@ -93,6 +103,8 @@ program.action(async (urlArg: string, options: PakeCliOptions) => {
   if (jsonMode) {
     enableMachineMode();
   }
+
+  followSystemProxy();
 
   let phase: BuildPhase = 'input';
   let appName: string | null = null;

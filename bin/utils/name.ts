@@ -11,11 +11,16 @@ export function getSafeAppName(name: string): string {
 }
 
 export function generateLinuxPackageName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .replace(/-+/g, '-');
+  const dashed = (rejects: RegExp) =>
+    name
+      .toLowerCase()
+      .replace(rejects, '-')
+      .replace(/^-+|-+$/g, '')
+      .replace(/-+/g, '-');
+
+  // Letters of other scripts are kept only when nothing else would be left:
+  // the package name is the app's identity, so names that already had one keep it.
+  return dashed(/[^a-z0-9\u4e00-\u9fff]+/g) || dashed(/[^\p{L}\p{M}\p{N}]+/gu);
 }
 
 export function generateIdentifierSafeName(name: string): string {

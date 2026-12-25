@@ -249,12 +249,37 @@ export async function handleLocalFile(
       await fsExtra.copy(distDir, distBakDir);
     }
     await fsExtra.copy(url, path.join(distDir, fileName));
+    const missing = await findLocalReference(url);
+    if (missing) {
+      logger.warn(
+        `✼ ${fileName} loads ${missing}, which is not packaged. Add --use-local-file to package its whole folder.`,
+      );
+    }
   } else {
     await stageLocalTree(path.dirname(url));
   }
 
   tauriConf.pake.windows[0].url = fileName;
   tauriConf.pake.windows[0].url_type = 'local';
+}
+
+/** The first file beside a local page that the page loads, or null. */
+export async function findLocalReference(
+  htmlPath: string,
+): Promise<string | null> {
+  const html = await fsExtra.readFile(htmlPath, 'utf-8');
+  const references = html.matchAll(
+    /<(?:script|link|img|iframe|source|video|audio)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/gi,
+  );
+  for (const [, reference] of references) {
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference)) continue;
+    const file = reference.replace(/[?#].*$/, '');
+    if (!file) continue;
+    if (await fsExtra.pathExists(path.join(path.dirname(htmlPath), file))) {
+      return file;
+    }
+  }
+  return null;
 }
 
 export function buildLinuxDesktopContent(

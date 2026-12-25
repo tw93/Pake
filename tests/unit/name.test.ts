@@ -90,6 +90,15 @@ describe('getSafeAppName', () => {
 });
 
 describe('generateLinuxPackageName', () => {
+  it('keeps other scripts only when nothing else is left', () => {
+    expect(generateLinuxPackageName('ゲーム')).toBe('ゲーム');
+    expect(generateLinuxPackageName('메모 앱')).toBe('메모-앱');
+    // Names that already gave a package name keep it, or an update would
+    // install a second app without its data.
+    expect(generateLinuxPackageName('Café')).toBe('caf');
+    expect(generateLinuxPackageName('ゲーム App')).toBe('app');
+  });
+
   it('should handle simple names', () => {
     expect(generateLinuxPackageName('MyApp')).toBe('myapp');
   });

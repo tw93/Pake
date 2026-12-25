@@ -61,6 +61,9 @@ const ICON_CONFIG = {
     ci: 5000,
     default: 15000,
   },
+  // How long a source may keep the next one waiting. A blocked service used to
+  // hold every later one for its whole timeout, two minutes in all.
+  headStart: 2500,
 } as const;
 
 const PLATFORM_CONFIG: Record<'win' | 'linux' | 'macos', PlatformIconConfig> = {
@@ -603,24 +606,6 @@ async function detectDownloadedIconExtension(
   return null;
 }
 
-async function resolveIconFromUrl(
-  iconUrl: string,
-  appName: string,
-  downloadTimeout: number,
-): Promise<string | null> {
-  const iconPath = await downloadIcon(iconUrl, false, downloadTimeout);
-  if (!iconPath) {
-    return null;
-  }
-
-  const convertedPath = await convertIconFormat(iconPath, appName);
-  if (!convertedPath) {
-    return null;
-  }
-
-  return await copyWindowsIconIfNeeded(convertedPath, appName);
-}
-
 async function tryResolveIconSource(
   source: IconSource,
   domain: string,
@@ -632,27 +617,64 @@ async function tryResolveIconSource(
       ? generateDashboardIconUrls(appName)
       : generateIconServiceUrls(domain);
 
-  for (const iconUrl of iconUrls) {
+  const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
+  const convert = async (
+    download: Promise<string | null>,
+    iconUrl: string,
+  ): Promise<string | null> => {
     try {
-      const resolvedPath = await resolveIconFromUrl(
-        iconUrl,
-        appName,
-        downloadTimeout,
-      );
-      if (resolvedPath) {
-        return resolvedPath;
-      }
+      const iconPath = await download;
+      const converted =
+        iconPath && (await convertIconFormat(iconPath, appName));
+      return converted
+        ? await copyWindowsIconIfNeeded(converted, appName)
+        : null;
     } catch (error: unknown) {
       throwIfBuildCancelled();
       if (error instanceof Error) {
-        const label =
-          source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
         logger.debug(`${label} ${iconUrl} failed: ${error.message}`);
       }
+      return null;
     }
+  };
+
+  const slow: [Promise<string | null>, string][] = [];
+  for (const iconUrl of iconUrls) {
+    const download = downloadIcon(iconUrl, false, downloadTimeout);
+    if (!(await settlesWithin(download, ICON_CONFIG.headStart))) {
+      slow.push([download, iconUrl]);
+      continue;
+    }
+    const icon = await convert(download, iconUrl);
+    if (icon) return icon;
+  }
+
+  for (const [download, iconUrl] of slow) {
+    const icon = await convert(download, iconUrl);
+    if (icon) return icon;
   }
 
   return null;
+}
+
+/** Whether `task` ends, either way, before `milliseconds` pass. */
+async function settlesWithin(
+  task: Promise<unknown>,
+  milliseconds: number,
+): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), milliseconds);
+  });
+  const settled = task.then(
+    () => true,
+    () => true,
+  );
+  try {
+    return await Promise.race([settled, waited]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
