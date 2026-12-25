@@ -41,7 +41,7 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
     }
     return null;
   };
-  const signsInToThisSite = (target) => {
+  const siteRoots = () => {
     const sites = new Set();
     for (const address of [baseUrl, window.pakeConfig?.url]) {
       try {
@@ -50,6 +50,10 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
         // An unreadable address names no site.
       }
     }
+    return sites;
+  };
+  const signsInToThisSite = (target) => {
+    const sites = siteRoots();
     if (sites.has(getRootDomain(target.hostname))) return true;
     for (const [key, value] of target.searchParams) {
       if (signInParams.includes(key.toLowerCase())) return true;
@@ -75,12 +79,22 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
     const oauthPathPatterns = [
       /\/(?:oauth2?|auth|authorize|signin|sign-in|login|log-in|servicelogin)(?:\/|$)/,
     ];
+    // Messenger verifies logins through facebook.com/checkpoint and
+    // two-step endpoints whose single-use session only exists in this webview.
+    const sites = siteRoots();
+    const isMetaCheckpoint =
+      (sites.has("messenger.com") || sites.has("facebook.com")) &&
+      /^(?:(?:www|m|mbasic)\.)?facebook\.com$/.test(hostname) &&
+      /^\/(?:checkpoint|two_step_verification|login|recover)(?:\/|$)/.test(
+        pathname,
+      );
     // Apple's and Facebook's sign-in live under one path on hosts that also
     // serve account pages and share dialogs, which mails link to.
     const providerEndpoint =
       (hostname === "appleid.apple.com" && /^\/auth(?:\/|$)/.test(pathname)) ||
       (/^(?:www\.)?facebook\.com$/.test(hostname) &&
-        /^\/(?:[^/]+\/)?dialog\/oauth(?:\/|$)/.test(pathname));
+        /^\/(?:[^/]+\/)?dialog\/oauth(?:\/|$)/.test(pathname)) ||
+      isMetaCheckpoint;
 
     // Enterprise SSO. Match identity providers on the host, and SAML/SSO/ADFS on
     // the pathname with endpoint-shaped patterns only, so ordinary pages such as

@@ -192,4 +192,31 @@ describe('buildWindowConfigOverrides', () => {
     // --enable-drag-drop is still accepted but no longer reaches the window.
     expect(result).not.toHaveProperty('enable_drag_drop');
   });
+
+  it('inherits window title from displayName on Linux when title is omitted', () => {
+    expect(
+      buildWindowConfigOverrides(
+        makeOptions({ displayName: 'Example App' }),
+        'linux',
+      ).title,
+    ).toBe('Example App');
+    expect(
+      buildWindowConfigOverrides(
+        makeOptions({ displayName: 'Example App', title: 'Custom Title' }),
+        'linux',
+      ).title,
+    ).toBe('Custom Title');
+    expect(
+      buildWindowConfigOverrides(
+        makeOptions({ displayName: 'Example App' }),
+        'darwin',
+      ).title,
+    ).toBeUndefined();
+    expect(
+      buildWindowConfigOverrides(
+        makeOptions({ displayName: 'Example App' }),
+        'win32',
+      ).title,
+    ).toBeUndefined();
+  });
 });

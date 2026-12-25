@@ -56,6 +56,23 @@ export function isValidName(name: string, platform: NodeJS.Platform): boolean {
   return name.search(rejects) === -1;
 }
 
+export function resolveNamePair(
+  rawName: string | undefined,
+  platform: NodeJS.Platform,
+): { name: string | undefined; displayName: string | undefined } {
+  // macOS types an accent as a letter and a mark; the app is named by the letter.
+  const normalized = rawName?.normalize('NFC');
+  const rawDisplayName = normalized?.trim() || undefined;
+  const name =
+    normalized && platform === 'linux'
+      ? generateLinuxPackageName(normalized)
+      : normalized;
+  return {
+    name,
+    displayName: name ? rawDisplayName : undefined,
+  };
+}
+
 export default async function handleOptions(
   options: PakeCliOptions,
   url: string,
@@ -78,12 +95,8 @@ export default async function handleOptions(
     }
   }
 
-  // macOS types an accent as a letter and a mark; the app is named by the letter.
-  name = name?.normalize('NFC');
-
-  if (name && platform === 'linux') {
-    name = generateLinuxPackageName(name);
-  }
+  let { name: normalizedName, displayName } = resolveNamePair(name, platform);
+  name = normalizedName;
 
   if (name && !isValidName(name, platform)) {
     const LINUX_NAME_ERROR = `✕ Name should only include lowercase letters, numbers, and dashes (not leading dashes). Examples: com-123-xxx, 123pan, pan123, weread, we-read, 123.`;
@@ -93,6 +106,7 @@ export default async function handleOptions(
     if (isActions) {
       logger.error(errorMsg);
       name = resolveAppName(url, platform);
+      displayName = name;
       logger.warn(`✼ Inside github actions, use the default name: ${name}`);
     } else {
       throw new PakeError(errorMsg);
@@ -104,6 +118,7 @@ export default async function handleOptions(
   const appOptions: PakeAppOptions = {
     ...options,
     name: resolvedName,
+    displayName,
     identifier: resolveIdentifier(url, options.name, options.identifier),
   };
 

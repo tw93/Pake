@@ -1161,7 +1161,9 @@ async fn create_unique_file(path: &str) -> std::io::Result<(tokio::fs::File, Str
         {
             Ok(file) => return Ok((file, candidate)),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                candidate = check_file_or_append(&candidate);
+                // The name just taken now exists, so asking again for the
+                // requested name moves on to the next free `-N`.
+                candidate = check_file_or_append(path);
             }
             Err(error) => return Err(error),
         }
@@ -1572,6 +1574,15 @@ mod tests {
         assert_ne!(first, second);
         assert_ne!(first, path);
         assert_ne!(second, path);
+        let mut names = [&first, &second].map(|name| {
+            std::path::Path::new(name)
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        });
+        names.sort();
+        assert_eq!(names, ["report-1.pdf", "report-2.pdf"]);
         assert_eq!(std::fs::read(&target).unwrap(), b"existing");
         std::fs::remove_dir_all(&dir).unwrap();
     }

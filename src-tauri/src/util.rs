@@ -748,53 +748,42 @@ pub fn sanitize_download_filename(filename: &str) -> String {
 }
 
 /// Check if the file exists. If it does, append `-N` to the stem until a free
-/// path is found.
+/// path is found, counting from 1 for the name that was asked for, so an
+/// existing `report-2024.pdf` gives `report-2024-1.pdf`, not `report-2025.pdf`.
 ///
 /// Robustness notes:
 /// - Files without an extension are handled (we keep them extensionless).
-/// - If the numeric suffix would overflow `u32::MAX` we fall back to the
-///   original file_path so the caller never enters an infinite loop on
-///   pathologically large filenames (regression guard for #1183).
+/// - If the counter would overflow `u32::MAX` we fall back to the original
+///   file_path so the caller never enters an infinite loop (regression guard
+///   for #1183).
 pub fn check_file_or_append(file_path: &str) -> String {
-    let mut new_path = PathBuf::from(file_path);
+    let path = PathBuf::from(file_path);
+    if !path.exists() {
+        return path.to_string_lossy().into_owned();
+    }
 
-    while new_path.exists() {
-        let file_stem = new_path
-            .file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let extension = new_path
-            .extension()
-            .map(|e| e.to_string_lossy().to_string());
-        let parent_dir = new_path.parent().unwrap_or(Path::new(""));
+    let file_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let extension = path.extension().map(|e| e.to_string_lossy().to_string());
+    let parent_dir = path.parent().unwrap_or(Path::new(""));
 
-        let parsed_suffix = file_stem.rfind('-').and_then(|index| {
-            file_stem[index + 1..]
-                .parse::<u32>()
-                .ok()
-                .map(|n| (index, n))
-        });
-
-        let new_file_stem = match parsed_suffix {
-            Some((index, current)) => {
-                let Some(next) = current.checked_add(1) else {
-                    // u32::MAX collisions are a sign of something pathological;
-                    // bail with the original path instead of looping forever.
-                    return file_path.to_string();
-                };
-                let base_name = &file_stem[..index];
-                format!("{base_name}-{next}")
-            }
-            None => format!("{file_stem}-1"),
-        };
-
-        new_path = match &extension {
+    let mut counter: u32 = 1;
+    loop {
+        let new_file_stem = format!("{file_stem}-{counter}");
+        let new_path = match &extension {
             Some(ext) => parent_dir.join(format!("{new_file_stem}.{ext}")),
             None => parent_dir.join(new_file_stem),
         };
+        if !new_path.exists() {
+            return new_path.to_string_lossy().into_owned();
+        }
+        let Some(next) = counter.checked_add(1) else {
+            return file_path.to_string();
+        };
+        counter = next;
     }
-
-    new_path.to_string_lossy().into_owned()
 }
 
 /// Whether a window enters full screen as it is shown: only when the app is set to
@@ -968,6 +957,18 @@ mod tests {
         fs::write(&path, b"existing").unwrap();
         let resolved = check_file_or_append(path.to_str().unwrap());
         assert!(resolved.ends_with("README-1"), "got {resolved}");
+        let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn check_file_or_append_keeps_a_number_that_ends_the_name() {
+        let path = temp_path("report-2024.pdf");
+        fs::write(&path, b"existing").unwrap();
+        let first = check_file_or_append(path.to_str().unwrap());
+        assert!(first.ends_with("report-2024-1.pdf"), "got {first}");
+        fs::write(&first, b"existing").unwrap();
+        let second = check_file_or_append(path.to_str().unwrap());
+        assert!(second.ends_with("report-2024-2.pdf"), "got {second}");
         let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
