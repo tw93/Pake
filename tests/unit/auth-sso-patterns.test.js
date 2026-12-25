@@ -177,4 +177,52 @@ describe("auth SSO patterns", () => {
       ),
     ).toBe(true);
   });
+
+  it("keeps Messenger verification checkpoints on facebook.com inside the app", () => {
+    const messenger = loadAuthHelpers();
+    messenger.location.href = "https://www.messenger.com/login/";
+    messenger.pakeConfig = { url: "https://www.messenger.com/" };
+    expect(
+      messenger.isAuthLink(
+        "https://www.facebook.com/checkpoint/start/?ip=1.2.3.4&cookie=abc",
+      ),
+    ).toBe(true);
+    expect(
+      messenger.isAuthLink(
+        "https://m.facebook.com/two_step_verification/authentication/",
+      ),
+    ).toBe(true);
+    expect(messenger.isAuthLink("https://www.facebook.com/login/")).toBe(true);
+    expect(
+      messenger.isAuthLink("https://www.facebook.com/recover/initiate/"),
+    ).toBe(true);
+    expect(
+      messenger.isAuthPopup(
+        "https://www.facebook.com/checkpoint/start/?ip=1.2.3.4",
+        "_blank",
+      ),
+    ).toBe(true);
+    // Ordinary Facebook pages shared in chat still open in the browser.
+    expect(messenger.isAuthLink("https://www.facebook.com/some.page/posts/1")).toBe(
+      false,
+    );
+    expect(
+      messenger.isAuthLink(
+        "https://www.facebook.com/dialog/share?app_id=1&href=https%3A%2F%2Fnews.test%2F",
+      ),
+    ).toBe(false);
+    expect(
+      messenger.isAuthLink("https://facebook.com.evil.test/checkpoint/start/"),
+    ).toBe(false);
+
+    // Other apps (e.g. mail clients) must still open Facebook checkpoints externally.
+    const outlook = loadAuthHelpers();
+    outlook.location.href = "https://outlook.live.com/mail/0/";
+    outlook.pakeConfig = { url: "https://outlook.live.com/" };
+    expect(
+      outlook.isAuthLink(
+        "https://www.facebook.com/checkpoint/start/?ip=1.2.3.4&cookie=abc",
+      ),
+    ).toBe(false);
+  });
 });
