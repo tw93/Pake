@@ -665,6 +665,38 @@ mod popup_position_tests {
     }
 
     #[test]
+    fn windows_browser_args_keep_smartscreen_enabled() {
+        use super::default_windows_browser_args;
+        let args = default_windows_browser_args();
+        assert!(args.contains("msWebOOUI"));
+        assert!(args.contains("msPdfOOUI"));
+        assert!(!args.contains("msSmartScreenProtection"));
+    }
+
+    #[test]
+    fn foreign_host_title_names_other_origins_and_leaves_same_site_alone() {
+        use super::{foreign_host_title, Url};
+        let same = Url::parse("https://app.example.com/settings").unwrap();
+        assert_eq!(
+            foreign_host_title("https://example.com/", "web", &same, "Settings"),
+            None
+        );
+        let foreign = Url::parse("https://evil.example/login").unwrap();
+        assert_eq!(
+            foreign_host_title("https://example.com/", "web", &foreign, "Sign in"),
+            Some("evil.example · Sign in".to_string())
+        );
+        assert_eq!(
+            foreign_host_title("https://example.com/", "web", &foreign, ""),
+            Some("evil.example".to_string())
+        );
+        assert_eq!(
+            foreign_host_title("index.html", "local", &foreign, "Sign in"),
+            None
+        );
+    }
+
+    #[test]
     fn a_popup_larger_than_the_work_area_starts_at_its_corner() {
         let popup = (-100.0, -100.0, 4000.0, 3000.0);
         assert_eq!(
@@ -1270,7 +1302,7 @@ fn build_window(
     window_builder = window_builder.initialization_script(custom_js);
 
     #[cfg(target_os = "windows")]
-    let mut windows_browser_args = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-blink-features=AutomationControlled");
+    let mut windows_browser_args = String::from(default_windows_browser_args());
 
     #[cfg(target_os = "linux")]
     let mut linux_browser_args = String::from("--disable-blink-features=AutomationControlled");
@@ -1357,22 +1389,44 @@ fn build_window(
         }
     }
 
-    if new_window_features.is_none() {
+    {
         #[cfg(target_os = "macos")]
         let sync_tab_title = use_native_window_tabbing;
+        let is_page_popup = new_window_features.is_some();
+        let configured_url = window_config.url.clone();
+        let configured_url_type = window_config.url_type.clone();
+        let default_title = tauri_config.product_name.clone().unwrap_or_default();
         window_builder = window_builder.on_document_title_changed(move |window, title| {
-            if window.label() == "pake" {
+            if !is_page_popup && window.label() == "pake" {
                 crate::app::invoke::sync_title_unread_badge(
                     window.app_handle(),
                     &title,
                     window.is_focused().unwrap_or(true),
                 );
             }
+            if let Ok(current_url) = window.url() {
+                if let Some(host_title) =
+                    foreign_host_title(&configured_url, &configured_url_type, &current_url, &title)
+                {
+                    let _ = window.set_title(&host_title);
+                    return;
+                }
+            }
+            if is_page_popup {
+                if !title.trim().is_empty() {
+                    let _ = window.set_title(&title);
+                }
+                return;
+            }
             #[cfg(target_os = "macos")]
             if sync_tab_title && !title.trim().is_empty() {
                 if let Err(error) = window.set_title(&title) {
                     eprintln!("[Pake] Failed to update the macOS tab title: {error}");
                 }
+                return;
+            }
+            if !default_title.is_empty() {
+                let _ = window.set_title(&default_title);
             }
         });
     }
@@ -2084,5 +2138,86 @@ mod site_style_tests {
             ),
             "Mozilla/5.0 Chrome/158.0.0.0 Custom/1.0"
         );
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn default_windows_browser_args() -> &'static str {
+    "--disable-features=msWebOOUI,msPdfOOUI --disable-blink-features=AutomationControlled"
+}
+
+fn hosts_share_site(configured: &str, current: &str) -> bool {
+    if configured.eq_ignore_ascii_case(current) {
+        return true;
+    }
+    let is_ip = |value: &str| {
+        value
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok()
+    };
+    if is_ip(configured) || is_ip(current) {
+        return false;
+    }
+    let (a, b) = (
+        configured.to_ascii_lowercase(),
+        current.to_ascii_lowercase(),
+    );
+    match (psl::domain(a.as_bytes()), psl::domain(b.as_bytes())) {
+        (Some(da), Some(db)) => da.as_bytes() == db.as_bytes(),
+        _ => false,
+    }
+}
+
+/// Formats the window title when a web app window navigates to a host outside
+/// the packaged site so the active origin is always visible in the title bar.
+pub fn foreign_host_title(
+    configured_url: &str,
+    url_type: &str,
+    current_url: &Url,
+    page_title: &str,
+) -> Option<String> {
+    if url_type != "web" {
+        return None;
+    }
+    if !matches!(current_url.scheme(), "http" | "https") {
+        return None;
+    }
+    let current_host = current_url.host_str()?;
+    let configured_host = Url::parse(configured_url).ok()?.host_str()?.to_string();
+    if hosts_share_site(&configured_host, current_host) {
+        return None;
+    }
+    let clean = page_title.trim();
+    if clean.is_empty()
+        || clean.eq_ignore_ascii_case(current_host)
+        || clean
+            .to_ascii_lowercase()
+            .starts_with(&format!("{} ", current_host.to_ascii_lowercase()))
+    {
+        Some(current_host.to_string())
+    } else {
+        Some(format!("{current_host} · {clean}"))
+    }
+}
+
+pub fn sync_window_host_title(window: &WebviewWindow, current_url: &Url) {
+    let Some(state) = window.app_handle().try_state::<MultiWindowState>() else {
+        return;
+    };
+    let Some(win_cfg) = state.pake_config.windows.first() else {
+        return;
+    };
+    let current_title = window.title().unwrap_or_default();
+    if let Some(host_title) =
+        foreign_host_title(&win_cfg.url, &win_cfg.url_type, current_url, &current_title)
+    {
+        let _ = window.set_title(&host_title);
+    } else if !window.label().starts_with(POPUP_WINDOW_LABEL_PREFIX) {
+        if let Some(default_title) = state.tauri_config.product_name.as_deref() {
+            if !default_title.is_empty() && current_title.contains(" · ") {
+                let _ = window.set_title(default_title);
+            }
+        }
     }
 }

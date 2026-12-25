@@ -74,8 +74,15 @@ describe("auth SSO patterns", () => {
     expect(isAuthLink("https://okta.com.evil.test/app")).toBe(false);
   });
 
-  it("treats known auth window names as popups", () => {
+  it("treats known auth window names as popups for blank or same-site URLs only", () => {
     expect(isAuthPopup("https://example.com/dashboard", "oauth2")).toBe(true);
+    expect(isAuthPopup("about:blank", "AppleAuthentication")).toBe(true);
+    expect(isAuthPopup("", "login")).toBe(true);
+    expect(isAuthPopup("https://evil.example/phish", "login")).toBe(false);
+    expect(isAuthPopup("https://evil.example/phish", "oauth2")).toBe(false);
+    expect(
+      isAuthPopup("https://accounts.google.com/o/oauth2/auth", "google-auth"),
+    ).toBe(true);
   });
 
   it.each([

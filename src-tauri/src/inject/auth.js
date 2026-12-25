@@ -123,8 +123,10 @@ function isAuthLink(url) {
 }
 
 // Check if this is an OAuth/authentication popup
-function isAuthPopup(url, name) {
-  // Check for known authentication window names
+function isAuthPopup(url, name, baseUrl = window.location.href) {
+  // Known authentication window names only apply to blank two-stage popups or
+  // pages on this site; a concrete foreign URL must still look like sign-in so
+  // a link cannot open an arbitrary page in an app window by naming it "login".
   const authWindowNames = [
     "AppleAuthentication",
     "oauth2",
@@ -136,10 +138,28 @@ function isAuthPopup(url, name) {
   ];
 
   if (authWindowNames.includes(name)) {
-    return true;
+    const raw = typeof url === "string" ? url.trim() : "";
+    if (!raw || raw.toLowerCase() === "about:blank") {
+      return true;
+    }
+    try {
+      const targetRoot = getRootDomain(new URL(raw, baseUrl).hostname);
+      for (const address of [baseUrl, window.pakeConfig?.url]) {
+        if (!address) continue;
+        try {
+          if (getRootDomain(new URL(address).hostname) === targetRoot) {
+            return true;
+          }
+        } catch (e) {
+          // Ignore malformed configured URL.
+        }
+      }
+    } catch (e) {
+      // Fall through to matchesAuthUrl.
+    }
   }
 
-  return matchesAuthUrl(url);
+  return matchesAuthUrl(url, baseUrl);
 }
 
 // Export functions to global scope

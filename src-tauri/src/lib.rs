@@ -540,6 +540,9 @@ pub fn run_app() {
             }
 
             let label = webview.label();
+            if let Some(win) = webview.app_handle().get_webview_window(label) {
+                app::window::sync_window_host_title(&win, payload.url());
+            }
             if label == "pake" {
                 if start_to_tray {
                     return;
