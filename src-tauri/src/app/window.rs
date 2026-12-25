@@ -1317,6 +1317,15 @@ fn build_window(
         window_builder = window_builder.initialization_script(include_str!("../inject/passkey.js"));
     }
 
+    // WebKitGTK's MediaRecorder defaults to MP4 and fails when gst-plugins-rs
+    // (isobmff/fmp4) is absent; steer pages to WebM/Opus in that case.
+    #[cfg(target_os = "linux")]
+    if !crate::app::media_permission::has_gstreamer_isobmff_plugin() {
+        window_builder = window_builder.initialization_script_for_all_frames(include_str!(
+            "../inject/media_recorder_linux.js"
+        ));
+    }
+
     let custom_js = config
         .runtime_custom_js
         .as_deref()
@@ -1687,11 +1696,23 @@ fn build_window(
 
     // Every webview is built here, so every one can be asked for the camera and microphone.
     #[cfg(target_os = "linux")]
-    if let Err(error) = window.with_webview(|webview| {
-        crate::app::media_permission::install(&webview);
-        crate::app::recovery::install(&webview);
-    }) {
-        eprintln!("[Pake] Failed to access WebKitGTK for media permissions and recovery: {error}");
+    {
+        let permission_store = (!window_config.incognito)
+            .then(|| {
+                app.path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|directory| directory.join(crate::app::media_permission::STORE_FILE))
+            })
+            .flatten();
+        if let Err(error) = window.with_webview(move |webview| {
+            crate::app::media_permission::install(&webview, permission_store);
+            crate::app::recovery::install(&webview);
+        }) {
+            eprintln!(
+                "[Pake] Failed to access WebKitGTK for media permissions and recovery: {error}"
+            );
+        }
     }
 
     // Every webview passes here, popups included, whose content controller
