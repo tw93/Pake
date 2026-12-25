@@ -63,9 +63,133 @@ function matchesType(value: unknown, type: ExpectedType): boolean {
   return typeof value === type;
 }
 
+export interface LoadConfigOptions {
+  selectName?: string;
+}
+
+const PAKE_PORTABLE_KEY_MAP: Record<string, string> = {
+  name: 'name',
+  width: 'width',
+  height: 'height',
+  hide_title_bar: 'hideTitleBar',
+  dark_mode: 'darkMode',
+  always_on_top: 'alwaysOnTop',
+  hide_on_close: 'hideOnClose',
+  enable_find: 'enableFind',
+  multi_window: 'multiWindow',
+  show_tray_icon: 'showSystemTray',
+  incognito: 'incognito',
+  new_window: 'newWindow',
+  internal_url_regex: 'internalUrlRegex',
+  user_agent: 'userAgent',
+  activation_shortcut: 'activationShortcut',
+  start_to_tray: 'startToTray',
+};
+
+const PAKE_PORTABLE_EXTRAS_MAP: Record<string, string> = {
+  min_width: 'minWidth',
+  min_height: 'minHeight',
+  maximize: 'maximize',
+  fullscreen: 'fullscreen',
+  force_internal_navigation: 'forceInternalNavigation',
+  zoom: 'zoom',
+};
+
+function isPortablePakeDocument(
+  parsed: Record<string, unknown>,
+): parsed is { format: number; apps: unknown[] } {
+  return (
+    parsed.format === 1 && Array.isArray(parsed.apps) && !('url' in parsed)
+  );
+}
+
+function normalizePortablePakeEntry(
+  parsed: { format: number; apps: unknown[] },
+  selectName?: string,
+): Record<string, unknown> {
+  const entries = parsed.apps.filter(
+    (item): item is Record<string, unknown> =>
+      typeof item === 'object' && item !== null && !Array.isArray(item),
+  );
+  if (entries.length === 0) {
+    throw new PakeError('Portable .pake file contains no apps.', {
+      code: 'INVALID_INPUT',
+      hint: 'Export at least one app from Pake Desktop.',
+    });
+  }
+  let chosen: Record<string, unknown> | undefined;
+  if (selectName) {
+    chosen =
+      entries.find((e) => e.name === selectName) ||
+      entries.find(
+        (e) =>
+          typeof e.name === 'string' &&
+          e.name.toLowerCase() === selectName.toLowerCase(),
+      );
+    if (!chosen) {
+      const names = entries
+        .map((e) => (typeof e.name === 'string' ? e.name : ''))
+        .filter(Boolean)
+        .slice(0, 10)
+        .join(', ');
+      throw new PakeError(
+        `App "${selectName}" was not found in the .pake file.`,
+        {
+          code: 'INVALID_INPUT',
+          hint: names
+            ? `Available apps: ${names}.`
+            : 'Check the app name inside the .pake file.',
+        },
+      );
+    }
+  } else if (entries.length === 1) {
+    chosen = entries[0];
+  } else {
+    const names = entries
+      .map((e) => (typeof e.name === 'string' ? e.name : ''))
+      .filter(Boolean)
+      .slice(0, 10)
+      .join(', ');
+    throw new PakeError(
+      `This .pake file contains ${entries.length} apps; pass --name to pick one.`,
+      {
+        code: 'INVALID_INPUT',
+        hint: names
+          ? `Example: pake --config <file.pake> --name "${entries[0].name}" (available: ${names}).`
+          : 'Pass --name "<app>" to select one entry.',
+      },
+    );
+  }
+
+  const mapped: Record<string, unknown> = {};
+  if (typeof chosen.url === 'string') {
+    mapped.url = chosen.url;
+  }
+  for (const [snake, camel] of Object.entries(PAKE_PORTABLE_KEY_MAP)) {
+    const value = chosen[snake];
+    if (value !== undefined && value !== '') {
+      mapped[camel] = value;
+    }
+  }
+  if (
+    typeof chosen.window_extras === 'object' &&
+    chosen.window_extras !== null &&
+    !Array.isArray(chosen.window_extras)
+  ) {
+    for (const [snake, camel] of Object.entries(PAKE_PORTABLE_EXTRAS_MAP)) {
+      const value = (chosen.window_extras as Record<string, unknown>)[snake];
+      if (value !== undefined) {
+        mapped[camel] = value;
+      }
+    }
+  }
+  return mapped;
+}
+
 export async function loadConfigFile(
   configPath: string,
   validKeys: Set<string>,
+  loadOptions: LoadConfigOptions = {},
 ): Promise<LoadedConfigFile> {
   if (!(await fsExtra.pathExists(configPath))) {
     throw new PakeError(`Config file not found: ${configPath}`, {
@@ -92,9 +216,16 @@ export async function loadConfigFile(
     });
   }
 
+  const source = isPortablePakeDocument(parsed as Record<string, unknown>)
+    ? normalizePortablePakeEntry(
+        parsed as { format: number; apps: unknown[] },
+        loadOptions.selectName,
+      )
+    : (parsed as Record<string, unknown>);
+
   const result: LoadedConfigFile = { options: {} };
 
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const [key, value] of Object.entries(source)) {
     if (key === '$schema') continue;
 
     if (key === 'url') {

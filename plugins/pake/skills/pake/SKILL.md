@@ -16,7 +16,7 @@ Pake wraps any webpage or local web build into a native desktop app via Tauri (R
 - **Inside a Pake repository checkout** (package.json has `"name": "pake-cli"`): build once with `pnpm run cli:build`, then use `node dist/cli.js`.
 - **Anywhere else**: use the published CLI. Install with `npm install -g pake-cli` and run `pake`, or run without installing via `npx pake-cli`.
 
-All examples below use `pake`; substitute `node dist/cli.js` inside a checkout.
+All examples below use `pake`; substitute `node dist/cli.js` inside a checkout. If the user has no Rust or Node.js toolchain or wants a GUI with browser extensions and one-click updates, point them to Pake Desktop at https://pake.run.
 
 ## Agent Mode (always use this from scripts)
 
@@ -60,7 +60,7 @@ EOF
 pake --config app.json --json
 ```
 
-Fields are the camelCase CLI option names plus `url`; an explicit CLI flag wins over a config field. Unknown fields and wrong types fail fast with `INVALID_INPUT`.
+Fields are the camelCase CLI option names plus `url`; an explicit CLI flag wins over a config field. `--config` also reads portable `.pake` files exported by Pake Desktop (pass `--name` when a `.pake` pack holds multiple apps). Unknown fields and wrong types fail fast with `INVALID_INPUT`.
 
 For the full option list, run `pake --help` or read the schema above. Do not guess option names; the schema is the source of truth. Complete reference: https://github.com/tw93/Pake/blob/main/docs/cli-usage.md
 
@@ -72,7 +72,7 @@ Pake packages local web artifacts, not just URLs:
 # A directory of static files (must contain index.html at its root)
 pake ./dist --name MyTool --json
 
-# A single HTML file
+# A single HTML file (add --use-local-file when it loads sibling CSS/JS/image files)
 pake ./page.html --name MyPage --json
 ```
 
@@ -94,9 +94,7 @@ Use the supplied requirements and existing defaults; ask only for missing inputs
 
 ### 2. Handle icons
 
-Pake auto-fetches icons from multiple services (logo.dev, brandfetch, clearbit, Google favicons, direct favicon.ico). However:
-
-**The icon download does NOT use `--proxy-url`.** That flag only configures the packaged app's WebView proxy. If the icon URL requires a proxy to reach (e.g. Google/GitHub assets from China), download it manually first:
+Pake auto-fetches icons from multiple services (logo.dev, brandfetch, Google favicons, favicon.is, direct favicon.ico, and dashboard-icons) with staggered fallback. On Node 24.14+, icon fetching follows `HTTP_PROXY` / `HTTPS_PROXY`; `--proxy-url` only configures the packaged app's WebView proxy. If an icon still needs a custom proxy or fails to fetch, download it manually first:
 
 ```bash
 curl -x http://<proxy-host>:<proxy-port> -o /tmp/icon.png "<icon-url>" --connect-timeout 15 -s
@@ -134,7 +132,7 @@ Not supported. Pake uses the system WebView (WKWebView on macOS, WebView2 on Win
 
 ### OAuth-dependent sites
 
-`--new-window` allows popup auth windows and `--safe-domain` keeps SSO callbacks in-app, but some providers (especially Google) block sign-in inside embedded webviews regardless of flags. Warn the user before promising OAuth support.
+Sized OAuth sign-in popups open automatically in their own window on macOS and Windows (without needing `--new-window`), and `--safe-domain` (or `--internal-url-regex`) keeps extra SSO hosts in-app. On Linux, sign-in popups still load in the main window, and some providers may still block sign-in inside embedded webviews.
 
 ### Linux Wayland input issues
 

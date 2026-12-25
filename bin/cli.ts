@@ -127,7 +127,13 @@ program.action(async (urlArg: string, options: PakeCliOptions) => {
       const validKeys = new Set(
         program.options.map((option) => option.attributeName()),
       );
-      const loaded = await loadConfigFile(options.config, validKeys);
+      const selectName =
+        program.getOptionValueSource('name') === 'cli'
+          ? options.name
+          : undefined;
+      const loaded = await loadConfigFile(options.config, validKeys, {
+        selectName,
+      });
       for (const [key, value] of Object.entries(loaded.options)) {
         if (program.getOptionValueSource(key) !== 'cli') {
           (options as unknown as Record<string, unknown>)[key] = value;

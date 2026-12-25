@@ -243,4 +243,63 @@ describe('loadConfigFile', () => {
       /"basicAuth" must be of type boolean/,
     );
   });
+
+  it('loads a single-app portable .pake file from Pake Desktop', async () => {
+    const file = await writeConfig(
+      {
+        format: 1,
+        apps: [
+          {
+            name: 'Notion',
+            url: 'https://app.notion.com/',
+            width: 1280,
+            height: 800,
+            dark_mode: true,
+            hide_title_bar: false,
+            show_tray_icon: true,
+            new_window: true,
+            internal_url_regex: 'notion\\.so',
+            window_extras: { zoom: 110, fullscreen: true },
+          },
+        ],
+      },
+      'notion.pake',
+    );
+    const loaded = await loadConfigFile(file, validKeys);
+    expect(loaded.url).toBe('https://app.notion.com/');
+    expect(loaded.options).toEqual({
+      name: 'Notion',
+      width: 1280,
+      height: 800,
+      darkMode: true,
+      hideTitleBar: false,
+      showSystemTray: true,
+      newWindow: true,
+      internalUrlRegex: 'notion\\.so',
+      zoom: 110,
+      fullscreen: true,
+    });
+  });
+
+  it('selects a named app from a multi-app .pake file and rejects ambiguous ones', async () => {
+    const file = await writeConfig(
+      {
+        format: 1,
+        apps: [
+          { name: 'ChatGPT', url: 'https://chatgpt.com/' },
+          { name: 'Linear', url: 'https://linear.app/', dark_mode: true },
+        ],
+      },
+      'pack.pake',
+    );
+    await expect(loadConfigFile(file, validKeys)).rejects.toThrow(
+      /contains 2 apps/,
+    );
+    const loaded = await loadConfigFile(file, validKeys, {
+      selectName: 'linear',
+    });
+    expect(loaded.url).toBe('https://linear.app/');
+    expect(loaded.options.name).toBe('Linear');
+    expect(loaded.options.darkMode).toBe(true);
+  });
 });
