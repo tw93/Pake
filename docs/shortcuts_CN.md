@@ -36,6 +36,7 @@ Pake 打包出来的每个应用都带下面这些快捷键，网站自己定义
 | `⌘ G`   | `Ctrl G`         | 查找下一个   | [`--enable-find`](cli-usage_CN.md#enable-find)   |
 | `⌘ ⇧ G` | `Ctrl Shift G`   | 查找上一个   | [`--enable-find`](cli-usage_CN.md#enable-find)   |
 | `⌘ N`   |                  | 打开新窗口   | [`--multi-window`](cli-usage_CN.md#multi-window) |
+| `⌘ T`   |                  | 打开新标签页 | [`--multi-window`](cli-usage_CN.md#multi-window) |
 
 ## 鼠标和触控板
 

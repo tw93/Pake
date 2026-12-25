@@ -36,6 +36,7 @@ Every app Pake builds has these shortcuts, on top of the ones the website itself
 | `⌘ G`   | `Ctrl G`          | Find the next match   | [`--enable-find`](cli-usage.md#enable-find)   |
 | `⌘ ⇧ G` | `Ctrl Shift G`    | Find the previous one | [`--enable-find`](cli-usage.md#enable-find)   |
 | `⌘ N`   |                   | Open a new window     | [`--multi-window`](cli-usage.md#multi-window) |
+| `⌘ T`   |                   | Open a new tab        | [`--multi-window`](cli-usage.md#multi-window) |
 
 ## Mouse and trackpad
 

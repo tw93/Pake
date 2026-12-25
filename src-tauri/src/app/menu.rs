@@ -24,6 +24,7 @@ pub struct MenuLabels {
     pub quit: String,
     pub file: &'static str,
     pub new_window: &'static str,
+    pub new_tab: &'static str,
     pub close_window: &'static str,
     pub print: &'static str,
     pub clear_cache_restart: &'static str,
@@ -72,6 +73,7 @@ impl MenuLabels {
                 quit: format!("Quit {product_name}"),
                 file: "File",
                 new_window: "New Window",
+                new_tab: "New Tab",
                 close_window: "Close Window",
                 print: "Print…",
                 clear_cache_restart: "Clear Cache & Restart…",
@@ -116,6 +118,7 @@ impl MenuLabels {
                 quit: format!("退出 {product_name}"),
                 file: "文件",
                 new_window: "新建窗口",
+                new_tab: "新建标签页",
                 close_window: "关闭窗口",
                 print: "打印…",
                 clear_cache_restart: "清除缓存并重启…",
@@ -160,6 +163,7 @@ impl MenuLabels {
                 quit: format!("結束 {product_name}"),
                 file: "檔案",
                 new_window: "新增視窗",
+                new_tab: "新增標籤頁",
                 close_window: "關閉視窗",
                 print: "列印…",
                 clear_cache_restart: "清除快取並重新啟動…",
@@ -204,6 +208,7 @@ impl MenuLabels {
                 quit: format!("{product_name} beenden"),
                 file: "Ablage",
                 new_window: "Neues Fenster",
+                new_tab: "Neuer Tab",
                 close_window: "Fenster schließen",
                 print: "Drucken…",
                 clear_cache_restart: "Cache leeren und neu starten…",
@@ -248,6 +253,7 @@ impl MenuLabels {
                 quit: format!("Quitter {product_name}"),
                 file: "Fichier",
                 new_window: "Nouvelle fenêtre",
+                new_tab: "Nouvel onglet",
                 close_window: "Fermer la fenêtre",
                 print: "Imprimer…",
                 clear_cache_restart: "Vider le cache et redémarrer…",
@@ -366,6 +372,14 @@ fn file_menu(
             labels.new_window,
             true,
             Some("CmdOrCtrl+N"),
+        )?)?;
+        // Extra windows join the app's native tab group, so both keys open a tab.
+        file_menu.append(&MenuItem::with_id(
+            app,
+            "new_tab",
+            labels.new_tab,
+            true,
+            Some("CmdOrCtrl+T"),
         )?)?;
         file_menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
@@ -629,7 +643,7 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
         return;
     }
     match id {
-        "new_window" => {
+        "new_window" | "new_tab" => {
             open_additional_window_safe(app_handle);
         }
         "print" => {
