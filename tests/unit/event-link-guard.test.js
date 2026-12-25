@@ -605,6 +605,31 @@ describe("event link guard", () => {
     expect(context.eventListeners.DOMContentLoaded).toHaveLength(1);
   });
 
+  it("opens nothing for a frame message without a recent click behind it", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    runDomReady(context);
+    const frame = { frames: [] };
+    context.window.frames.push(frame);
+    const listener = context.eventListeners.message[0].handler;
+    const send = (url) =>
+      listener({
+        source: frame,
+        data: { type: "pake:frame-external-link", url },
+      });
+    const opened = () =>
+      context.invokeCalls
+        .filter(([command]) => command === "plugin:opener|open_url")
+        .map(([, args]) => args.url);
+
+    context.navigator.userActivation = { isActive: false };
+    send("https://ads.example/popup");
+    expect(opened()).toEqual([]);
+
+    context.navigator.userActivation = { isActive: true };
+    send("https://outside.example/article");
+    expect(opened()).toEqual(["https://outside.example/article"]);
+  });
+
   it("discards a departing document's queued frame messages", () => {
     const context = loadEventHelpers({ withTauri: true });
     const frame = { frames: [] };

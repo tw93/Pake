@@ -836,6 +836,10 @@ if (isTopWindow()) {
       event.source === window
     )
       return;
+    // A click in a frame also activates the pages above it, so a message with
+    // no recent click behind it is a frame, an ad for one, opening the browser
+    // by itself. WebKit before macOS 13.3 cannot tell and keeps the old answer.
+    if (window.navigator?.userActivation?.isActive === false) return;
     routeFrameLink(event.source, event.data.url);
   });
   window.addEventListener("pagehide", () => {
