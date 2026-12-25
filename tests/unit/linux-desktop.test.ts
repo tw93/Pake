@@ -38,6 +38,20 @@ describe('buildLinuxDesktopContent', () => {
     expect(desktopContent).toContain('Name=MiaoYan');
     expect(desktopContent).toContain('Name[zh_CN]=妙言');
   });
+
+  it('keeps the display name in Name while keeping sanitized Comment, Exec and WMClass', () => {
+    const desktopContent = buildLinuxDesktopContent(
+      'Example App',
+      undefined,
+      'pake-example-app',
+      'example-app',
+    );
+
+    expect(desktopContent).toContain('Name=Example App');
+    expect(desktopContent).toContain('Comment=example-app');
+    expect(desktopContent).toContain('Exec=pake-example-app');
+    expect(desktopContent).toContain('StartupWMClass=pake-example-app');
+  });
 });
 
 describe('applyLinuxDesktopTemplate', () => {

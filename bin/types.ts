@@ -177,6 +177,8 @@ export interface PakeCliOptions {
 
 export interface PakeAppOptions extends PakeCliOptions {
   identifier: string;
+  // Original display name before Linux package-name normalization.
+  displayName?: string;
 }
 
 export interface PlatformSpecific<T> {
