@@ -129,7 +129,11 @@ function loadEventHelpers({
   context.window.top = topWindow || context.window;
   if (withTauri) {
     context.window.__PAKE_NATIVE__ = {
-      core: { invoke },
+      core: {
+        invoke,
+        openExternal: (url) => invoke("plugin:opener|open_url", { url }),
+        setZoom: (percent) => invoke("set_zoom", { percent }),
+      },
       window: {
         getCurrentWindow: () => ({
           startDragging: () => {},

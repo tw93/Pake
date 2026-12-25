@@ -1176,6 +1176,10 @@ fn build_window(
         let popup_tauri_config = tauri_config.clone();
         let opener = label.to_string();
         window_builder = window_builder.on_new_window(move |target_url, features| {
+            if crate::app::page_request::is_page_request(&target_url) {
+                crate::app::page_request::answer(&app_handle, &opener, &target_url);
+                return NewWindowResponse::Deny;
+            }
             // Even without --new-window, two-stage popups need a real webview
             // with our download delegate, never a proxy for the main window.
             // So does a popup that asks for a size: the injected scripts send
@@ -1216,7 +1220,7 @@ fn build_window(
     // find UI on every page load in the common (find-off) case. Matches the
     // enable_find gating already applied to the Find menu item.
     window_builder = window_builder
-        .initialization_script(include_str!("../inject/bridge.js"))
+        .initialization_script(crate::app::page_request::bridge_script())
         .initialization_script(include_str!("../inject/styles.js"));
 
     if window_config.enable_find {

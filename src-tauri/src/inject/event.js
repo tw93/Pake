@@ -63,10 +63,7 @@ function setZoom(zoom) {
   // on macOS. Native zoom recalculates layout exactly like a browser does.
   const zoomPercent = normalizeZoomPercent(zoom);
   const normalizedZoom = `${zoomPercent}%`;
-  const invoke = window.__PAKE_NATIVE__?.core?.invoke;
-  if (invoke) {
-    invoke("set_zoom", { percent: zoomPercent }).catch(() => {});
-  }
+  window.__PAKE_NATIVE__?.core?.setZoom(zoomPercent).catch(() => {});
 
   try {
     window.localStorage.setItem("htmlZoom", normalizedZoom);
@@ -943,9 +940,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    invoke("plugin:opener|open_url", {
-      url,
-    }).catch((error) => {
+    tauri.core.openExternal(url).catch((error) => {
       console.error("Failed to open URL with opener:", url, error);
     });
   };

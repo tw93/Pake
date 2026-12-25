@@ -24,6 +24,7 @@ pub mod navigation;
 pub mod notification;
 pub mod passkey;
 #[cfg(target_os = "macos")]
+pub mod page_request;
 pub mod popup_close;
 pub mod recovery;
 #[cfg(target_os = "macos")]

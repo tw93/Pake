@@ -92,4 +92,47 @@ describe("Pake's native bridge", () => {
       window.__PAKE_NATIVE__.core.invoke("set_zoom", { percent: 90 }),
     ).rejects.toThrow("native bridge unavailable");
   });
+
+  it("asks for links and zoom without IPC only where the command is denied", async () => {
+    const run = async (error, { framed = false } = {}) => {
+      const opened = [];
+      const window = {
+        open: (url, name) => opened.push([url, name]),
+        __TAURI_INTERNALS__: { invoke: () => Promise.reject(error) },
+      };
+      window.top = framed ? {} : window;
+      vm.runInNewContext(source, { window });
+      const { openExternal, setZoom } = window.__PAKE_NATIVE__.core;
+      const failures = [];
+      await openExternal("https://outside.example/a?b=1&c=2").catch((reason) =>
+        failures.push(reason),
+      );
+      await setZoom(110).catch((reason) => failures.push(reason));
+      return { opened, failures: failures.length };
+    };
+    const request = "https://native.pake.invalid/__PAKE_PAGE_REQUEST_TOKEN__/";
+    const asked = [
+      [
+        `${request}open?value=https%3A%2F%2Foutside.example%2Fa%3Fb%3D1%26c%3D2`,
+        "_blank",
+      ],
+      [`${request}zoom?value=110`, "_blank"],
+    ];
+
+    for (const denied of [
+      "plugin:opener|open_url not allowed. Permissions associated with this command: opener:allow-open-url",
+      "Command set_zoom not allowed by ACL",
+    ]) {
+      expect(await run(denied)).toEqual({ opened: asked, failures: 0 });
+    }
+    // A refusal of the address itself, or a failure to open it, stays one.
+    expect(await run("Not allowed to open url file:///x")).toEqual({
+      opened: [],
+      failures: 2,
+    });
+    // WebView2 runs the script in subframes, which hand links to the top page.
+    expect(
+      await run("Command set_zoom not allowed by ACL", { framed: true }),
+    ).toEqual({ opened: [], failures: 2 });
+  });
 });

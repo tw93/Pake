@@ -22,6 +22,43 @@
     return native.invoke(command, args, options);
   }
 
+  // A page on one of the site's other hosts has no IPC. These two requests go
+  // to the native side as a new window it never builds (page_request.rs), so
+  // links to other sites and zoom work there too. The token stays in here.
+  const pageRequest =
+    "https://native.pake.invalid/__PAKE_PAGE_REQUEST_TOKEN__/";
+  const nativeOpen = window.open;
+  const isTop = !window.top || window.top === window;
+
+  function askNative(action, value) {
+    if (!isTop || typeof nativeOpen !== "function") return false;
+    nativeOpen.call(
+      window,
+      pageRequest + action + "?value=" + encodeURIComponent(value),
+      "_blank",
+    );
+    return true;
+  }
+
+  function isDenied(error) {
+    // Debug and release builds word an ACL rejection differently.
+    return /\bnot allowed\b/.test(String(error));
+  }
+
+  function openExternal(url) {
+    return invoke("plugin:opener|open_url", { url }).catch((error) => {
+      if (isDenied(error) && askNative("open", url)) return;
+      throw error;
+    });
+  }
+
+  function setZoom(percent) {
+    return invoke("set_zoom", { percent }).catch((error) => {
+      if (isDenied(error) && askNative("zoom", percent)) return;
+      throw error;
+    });
+  }
+
   // The commands and argument names Tauri's own window API sends.
   function windowCommand(name, value) {
     const native = internals();
@@ -48,7 +85,7 @@
 
   Object.defineProperty(window, "__PAKE_NATIVE__", {
     value: Object.freeze({
-      core: Object.freeze({ invoke }),
+      core: Object.freeze({ invoke, openExternal, setZoom }),
       window: Object.freeze({ getCurrentWindow: () => currentWindow }),
       shell: Object.freeze({
         open: (url, openWith) =>
