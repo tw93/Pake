@@ -203,9 +203,9 @@ describe("auth SSO patterns", () => {
       ),
     ).toBe(true);
     // Ordinary Facebook pages shared in chat still open in the browser.
-    expect(messenger.isAuthLink("https://www.facebook.com/some.page/posts/1")).toBe(
-      false,
-    );
+    expect(
+      messenger.isAuthLink("https://www.facebook.com/some.page/posts/1"),
+    ).toBe(false);
     expect(
       messenger.isAuthLink(
         "https://www.facebook.com/dialog/share?app_id=1&href=https%3A%2F%2Fnews.test%2F",
