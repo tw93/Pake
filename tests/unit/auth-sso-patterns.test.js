@@ -235,9 +235,9 @@ describe("auth SSO patterns", () => {
     expect(
       subframe.isAuthPopup("https://phish.evil.example/any", "login"),
     ).toBe(false);
-    expect(subframe.isAuthPopup("https://ads.evil.example/login", "_blank")).toBe(
-      false,
-    );
+    expect(
+      subframe.isAuthPopup("https://ads.evil.example/login", "_blank"),
+    ).toBe(false);
     expect(subframe.isAuthLink("https://ads.evil.example/signin")).toBe(false);
     // Packaged site and real OAuth providers remain recognized inside subframes.
     expect(subframe.isAuthPopup("https://id.example.com/auth", "login")).toBe(
