@@ -1697,4 +1697,49 @@ describe("extensionless download filenames and native context menu", () => {
       getClickGuard(context)(makeClickEvent(badAnchor)),
     ).not.toThrow();
   });
+
+  it("passes the packaged site URL to isAuthPopup inside subframes", () => {
+    const posted = [];
+    const authBases = [];
+    const context = loadEventHelpers({
+      withTauri: true,
+      userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+      topWindow: {
+        postMessage: (msg, target) => posted.push([msg, target]),
+      },
+    });
+    context.window.location.href = "https://ads.evil.example/frame";
+    context.window.location.origin = "https://ads.evil.example";
+    context.window.location.pathname = "/frame";
+    context.window.pakeConfig = { url: "https://example.com/app" };
+    context.window.isAuthPopup = (_url, _name, baseUrl) => {
+      authBases.push(baseUrl);
+      return false;
+    };
+    const nativeOpen = vi.fn(() => ({}));
+    context.window.open = nativeOpen;
+    runDomReady(context);
+
+    expect(
+      context.window.open(
+        "https://phish.evil.example/prompt",
+        "login",
+        "width=480,height=640",
+      ),
+    ).toBeNull();
+    expect(nativeOpen).not.toHaveBeenCalled();
+    expect(authBases).toEqual([
+      "https://example.com/app",
+      "https://example.com/app",
+    ]);
+    expect(posted).toEqual([
+      [
+        {
+          type: "pake:frame-external-link",
+          url: "https://phish.evil.example/prompt",
+        },
+        "*",
+      ],
+    ]);
+  });
 });

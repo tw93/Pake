@@ -154,10 +154,18 @@ fn apply_dynamic_webview2_user_agent(webview: &tauri::webview::PlatformWebview, 
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct WindowTitleState {
+    last_document_host: Option<String>,
+    last_document_title: String,
+    showing_foreign_host: bool,
+}
+
 pub struct MultiWindowState {
     pub pake_config: PakeConfig,
     pub tauri_config: Config,
     next_window_index: AtomicU32,
+    window_titles: std::sync::Mutex<std::collections::HashMap<String, WindowTitleState>>,
 }
 
 impl MultiWindowState {
@@ -166,6 +174,7 @@ impl MultiWindowState {
             pake_config,
             tauri_config,
             next_window_index: AtomicU32::new(0),
+            window_titles: std::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -675,7 +684,7 @@ mod popup_position_tests {
 
     #[test]
     fn foreign_host_title_names_other_origins_and_leaves_same_site_alone() {
-        use super::{foreign_host_title, Url};
+        use super::{foreign_host_title, resolve_synced_window_title, Url, WindowTitleState};
         let same = Url::parse("https://app.example.com/settings").unwrap();
         assert_eq!(
             foreign_host_title("https://example.com/", "web", &same, "Settings"),
@@ -687,6 +696,15 @@ mod popup_position_tests {
             Some("evil.example · Sign in".to_string())
         );
         assert_eq!(
+            foreign_host_title(
+                "https://example.com/",
+                "web",
+                &foreign,
+                "evil.example · Sign in"
+            ),
+            Some("evil.example · Sign in".to_string())
+        );
+        assert_eq!(
             foreign_host_title("https://example.com/", "web", &foreign, ""),
             Some("evil.example".to_string())
         );
@@ -694,6 +712,83 @@ mod popup_position_tests {
             foreign_host_title("index.html", "local", &foreign, "Sign in"),
             None
         );
+
+        let mut state = WindowTitleState {
+            last_document_host: Some("evil.example".to_string()),
+            last_document_title: "Sign in".to_string(),
+            showing_foreign_host: true,
+        };
+        // Already showing the formatted foreign title: no redundant set_title, and never stripped to bare host.
+        assert_eq!(
+            resolve_synced_window_title(
+                &mut state,
+                "https://example.com/",
+                "web",
+                &foreign,
+                "evil.example · Sign in",
+                "Example",
+                false,
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_synced_window_title(
+                &mut state,
+                "https://example.com/",
+                "web",
+                &foreign,
+                "Example",
+                "Example",
+                false,
+            ),
+            Some("evil.example · Sign in".to_string())
+        );
+
+        let second_foreign = Url::parse("https://idp.other.test/sso").unwrap();
+        assert_eq!(
+            resolve_synced_window_title(
+                &mut state,
+                "https://example.com/",
+                "web",
+                &second_foreign,
+                "evil.example · Sign in",
+                "Example",
+                false,
+            ),
+            Some("idp.other.test".to_string())
+        );
+
+        assert_eq!(
+            resolve_synced_window_title(
+                &mut state,
+                "https://example.com/",
+                "web",
+                &same,
+                "idp.other.test",
+                "Example",
+                false,
+            ),
+            Some("Example".to_string())
+        );
+        assert!(!state.showing_foreign_host);
+    }
+
+    #[test]
+    fn concurrent_same_url_downloads_dequeue_in_order() {
+        use super::{record_download_destination, take_download_destination, DownloadQueueMap};
+        use std::path::PathBuf;
+
+        let mut sent = DownloadQueueMap::new();
+        let url = "https://example.com/export.csv";
+        let first = PathBuf::from("/tmp/export.csv");
+        let second = PathBuf::from("/tmp/export (1).csv");
+        record_download_destination(&mut sent, url, first.clone());
+        record_download_destination(&mut sent, url, second.clone());
+
+        assert_eq!(take_download_destination(&mut sent, url), Some(first));
+        assert_eq!(take_download_destination(&mut sent, url), Some(second));
+        assert_eq!(take_download_destination(&mut sent, url), None);
+        assert!(sent.is_empty());
     }
 
     #[test]
@@ -1430,9 +1525,16 @@ fn build_window(
                 );
             }
             if let Ok(current_url) = window.url() {
-                if let Some(host_title) =
-                    foreign_host_title(&configured_url, &configured_url_type, &current_url, &title)
-                {
+                let foreign =
+                    foreign_host_title(&configured_url, &configured_url_type, &current_url, &title);
+                record_document_title(
+                    window.app_handle(),
+                    window.label(),
+                    &current_url,
+                    &title,
+                    foreign.is_some(),
+                );
+                if let Some(host_title) = foreign {
                     let _ = window.set_title(&host_title);
                     return;
                 }
@@ -1518,10 +1620,27 @@ fn build_window(
         #[cfg(target_os = "macos")]
         prepare_macos_new_window_configuration(&features)?;
 
+        let configured_url = window_config.url.clone();
+        let configured_url_type = window_config.url_type.clone();
         window_builder = window_builder.window_features(features).focused(true);
         // A popup that starts blank and is then sent to its address has no
         // title of its own; it takes its page's, as a browser's popup does.
-        window_builder = window_builder.on_document_title_changed(|window, title| {
+        window_builder = window_builder.on_document_title_changed(move |window, title| {
+            if let Ok(current_url) = window.url() {
+                let foreign =
+                    foreign_host_title(&configured_url, &configured_url_type, &current_url, &title);
+                record_document_title(
+                    window.app_handle(),
+                    window.label(),
+                    &current_url,
+                    &title,
+                    foreign.is_some(),
+                );
+                if let Some(host_title) = foreign {
+                    let _ = window.set_title(&host_title);
+                    return;
+                }
+            }
             if !title.trim().is_empty() {
                 if let Err(error) = window.set_title(&title) {
                     eprintln!("[Pake] Failed to update the popup title: {error}");
@@ -1541,8 +1660,8 @@ fn build_window(
     {
         let download_handle = app.clone();
         // WKWebView reports no path when a download finishes, so remember where each was sent.
-        let destinations: std::sync::Mutex<std::collections::HashMap<String, PathBuf>> =
-            std::sync::Mutex::new(std::collections::HashMap::new());
+        let destinations: std::sync::Mutex<DownloadQueueMap> =
+            std::sync::Mutex::new(DownloadQueueMap::new());
         window_builder = window_builder.on_download(move |webview, event| match event {
             DownloadEvent::Requested { url, destination } => {
                 match get_download_dir(&download_handle) {
@@ -1563,7 +1682,11 @@ fn build_window(
                         if let Some(path_str) = target.to_str() {
                             *destination = PathBuf::from(check_file_or_append(path_str));
                             if let Ok(mut sent) = destinations.lock() {
-                                sent.insert(url.to_string(), destination.clone());
+                                record_download_destination(
+                                    &mut sent,
+                                    url.as_str(),
+                                    destination.clone(),
+                                );
                             }
                         } else {
                             eprintln!("[Pake] Download destination is not valid UTF-8");
@@ -1584,8 +1707,18 @@ fn build_window(
                 let saved = destinations
                     .lock()
                     .ok()
-                    .and_then(|mut sent| sent.remove(url.as_str()))
+                    .and_then(|mut sent| take_download_destination(&mut sent, url.as_str()))
                     .or(path);
+                if success {
+                    // The engine saves the file without the mark a browser
+                    // leaves; Pake's own downloader sets the same one.
+                    #[cfg(target_os = "macos")]
+                    if let Some(path) = saved.as_deref().and_then(|path| path.to_str()) {
+                        if let Err(error) = crate::app::invoke::mark_downloaded(path) {
+                            eprintln!("[Pake] Failed to mark {path} as downloaded: {error}");
+                        }
+                    }
+                }
                 // Toast on the window that started the download (including
                 // secondary multi-window labels), not a hard-coded "pake".
                 let toast_window = download_handle
@@ -1593,14 +1726,6 @@ fn build_window(
                     .or_else(|| download_handle.get_webview_window("pake"));
                 if let Some(window) = toast_window {
                     if success {
-                        // The engine saves the file without the mark a browser
-                        // leaves; Pake's own downloader sets the same one.
-                        #[cfg(target_os = "macos")]
-                        if let Some(path) = saved.as_deref().and_then(|path| path.to_str()) {
-                            if let Err(error) = crate::app::invoke::mark_downloaded(path) {
-                                eprintln!("[Pake] Failed to mark {path} as downloaded: {error}");
-                            }
-                        }
                         crate::util::show_download_finished(&window, saved);
                     } else {
                         show_download_toast(&window, MessageType::Failure);
@@ -2194,6 +2319,30 @@ fn hosts_share_site(configured: &str, current: &str) -> bool {
     }
 }
 
+#[cfg(any(not(target_os = "windows"), test))]
+type DownloadQueueMap =
+    std::collections::HashMap<String, std::collections::VecDeque<std::path::PathBuf>>;
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn record_download_destination(
+    sent: &mut DownloadQueueMap,
+    url: &str,
+    destination: std::path::PathBuf,
+) {
+    sent.entry(url.to_string())
+        .or_default()
+        .push_back(destination);
+}
+
+#[cfg(any(not(target_os = "windows"), test))]
+fn take_download_destination(sent: &mut DownloadQueueMap, url: &str) -> Option<std::path::PathBuf> {
+    let path = sent.get_mut(url).and_then(|queue| queue.pop_front());
+    if sent.get(url).is_some_and(|queue| queue.is_empty()) {
+        sent.remove(url);
+    }
+    path
+}
+
 /// Formats the window title when a web app window navigates to a host outside
 /// the packaged site so the active origin is always visible in the title bar.
 pub fn foreign_host_title(
@@ -2214,16 +2363,65 @@ pub fn foreign_host_title(
         return None;
     }
     let clean = page_title.trim();
-    if clean.is_empty()
-        || clean.eq_ignore_ascii_case(current_host)
-        || clean
-            .to_ascii_lowercase()
-            .starts_with(&format!("{} ", current_host.to_ascii_lowercase()))
-    {
+    if clean.is_empty() || clean.eq_ignore_ascii_case(current_host) {
         Some(current_host.to_string())
+    } else if clean
+        .to_ascii_lowercase()
+        .starts_with(&format!("{} ", current_host.to_ascii_lowercase()))
+    {
+        Some(clean.to_string())
     } else {
         Some(format!("{current_host} · {clean}"))
     }
+}
+
+fn record_document_title(
+    app: &AppHandle,
+    label: &str,
+    current_url: &Url,
+    title: &str,
+    showing_foreign_host: bool,
+) {
+    let Some(state) = app.try_state::<MultiWindowState>() else {
+        return;
+    };
+    let Ok(mut titles) = state.window_titles.lock() else {
+        return;
+    };
+    let entry = titles.entry(label.to_string()).or_default();
+    entry.last_document_host = current_url.host_str().map(str::to_ascii_lowercase);
+    entry.last_document_title = title.to_string();
+    entry.showing_foreign_host = showing_foreign_host;
+}
+
+fn resolve_synced_window_title(
+    state: &mut WindowTitleState,
+    configured_url: &str,
+    url_type: &str,
+    current_url: &Url,
+    current_window_title: &str,
+    default_title: &str,
+    is_popup: bool,
+) -> Option<String> {
+    let current_host = current_url.host_str().map(str::to_ascii_lowercase);
+    if state.last_document_host != current_host {
+        state.last_document_host = current_host;
+        state.last_document_title.clear();
+    }
+    if let Some(host_title) = foreign_host_title(
+        configured_url,
+        url_type,
+        current_url,
+        &state.last_document_title,
+    ) {
+        state.showing_foreign_host = true;
+        return (current_window_title != host_title).then_some(host_title);
+    }
+    let was_foreign = std::mem::replace(&mut state.showing_foreign_host, false);
+    if !is_popup && (was_foreign || current_window_title.contains(" · ")) {
+        return (current_window_title != default_title).then_some(default_title.to_string());
+    }
+    None
 }
 
 fn configured_window_title<'a>(
@@ -2248,18 +2446,25 @@ pub fn sync_window_host_title(window: &WebviewWindow, current_url: &Url) {
         return;
     };
     let current_title = window.title().unwrap_or_default();
-    if let Some(host_title) =
-        foreign_host_title(&win_cfg.url, &win_cfg.url_type, current_url, &current_title)
-    {
-        let _ = window.set_title(&host_title);
-    } else if !window.label().starts_with(POPUP_WINDOW_LABEL_PREFIX) {
-        let default_title = configured_window_title(
-            win_cfg.title.as_deref(),
-            state.tauri_config.product_name.as_deref(),
-            cfg!(target_os = "macos"),
-        );
-        if current_title.contains(" · ") {
-            let _ = window.set_title(default_title);
-        }
+    let default_title = configured_window_title(
+        win_cfg.title.as_deref(),
+        state.tauri_config.product_name.as_deref(),
+        cfg!(target_os = "macos"),
+    );
+    let is_popup = window.label().starts_with(POPUP_WINDOW_LABEL_PREFIX);
+    let next_title = state.window_titles.lock().ok().and_then(|mut titles| {
+        let entry = titles.entry(window.label().to_string()).or_default();
+        resolve_synced_window_title(
+            entry,
+            &win_cfg.url,
+            &win_cfg.url_type,
+            current_url,
+            &current_title,
+            default_title,
+            is_popup,
+        )
+    });
+    if let Some(title) = next_title {
+        let _ = window.set_title(&title);
     }
 }

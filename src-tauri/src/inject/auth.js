@@ -41,9 +41,19 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
     }
     return null;
   };
+  const isSubframe = () => {
+    try {
+      return Boolean(window.top && window !== window.top);
+    } catch (e) {
+      return true;
+    }
+  };
   const siteRoots = () => {
     const sites = new Set();
-    for (const address of [baseUrl, window.pakeConfig?.url]) {
+    const candidates = isSubframe()
+      ? [window.pakeConfig?.url]
+      : [baseUrl, window.pakeConfig?.url];
+    for (const address of candidates) {
       try {
         if (address) sites.add(getRootDomain(new URL(address).hostname));
       } catch (e) {
@@ -157,8 +167,17 @@ function isAuthPopup(url, name, baseUrl = window.location.href) {
       return true;
     }
     try {
+      let isSubframe = false;
+      try {
+        isSubframe = Boolean(window.top && window !== window.top);
+      } catch (e) {
+        isSubframe = true;
+      }
+      const candidates = isSubframe
+        ? [window.pakeConfig?.url]
+        : [baseUrl, window.pakeConfig?.url];
       const targetRoot = getRootDomain(new URL(raw, baseUrl).hostname);
-      for (const address of [baseUrl, window.pakeConfig?.url]) {
+      for (const address of candidates) {
         if (!address) continue;
         try {
           if (getRootDomain(new URL(address).hostname) === targetRoot) {

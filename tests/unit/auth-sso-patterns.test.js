@@ -225,4 +225,29 @@ describe("auth SSO patterns", () => {
       ),
     ).toBe(false);
   });
+
+  it("never treats a third-party subframe origin as the packaged app site", () => {
+    const subframe = loadAuthHelpers();
+    subframe.top = {};
+    subframe.location.href = "https://ads.evil.example/frame";
+    subframe.pakeConfig = { url: "https://example.com/app" };
+
+    expect(
+      subframe.isAuthPopup("https://phish.evil.example/any", "login"),
+    ).toBe(false);
+    expect(subframe.isAuthPopup("https://ads.evil.example/login", "_blank")).toBe(
+      false,
+    );
+    expect(subframe.isAuthLink("https://ads.evil.example/signin")).toBe(false);
+    // Packaged site and real OAuth providers remain recognized inside subframes.
+    expect(subframe.isAuthPopup("https://id.example.com/auth", "login")).toBe(
+      true,
+    );
+    expect(
+      subframe.isAuthPopup(
+        "https://accounts.google.com/o/oauth2/auth",
+        "google-auth",
+      ),
+    ).toBe(true);
+  });
 });

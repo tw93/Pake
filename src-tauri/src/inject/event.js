@@ -967,7 +967,13 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  const isInternalUrl = (url) => matchesInternalUrl(url, window.location.href);
+  const isInternalUrl = (url) =>
+    matchesInternalUrl(
+      url,
+      topWindow
+        ? window.location.href
+        : window.pakeConfig?.url || window.location.href,
+    );
 
   // An internal target="_blank" link clicked with --new-window, waiting for
   // the page's own handlers to have their say.
@@ -1281,9 +1287,12 @@ document.addEventListener("DOMContentLoaded", () => {
             popupUrl,
             window.pakeConfig?.url || window.location.href,
           );
+      const authBaseUrl = topWindow
+        ? window.location.href
+        : window.pakeConfig?.url || window.location.href;
       if (
         /^https?:/i.test(popupUrl) &&
-        (window.isAuthPopup(popupUrl, name) ||
+        (window.isAuthPopup(popupUrl, name, authBaseUrl) ||
           (!window.pakeConfig?.new_window && ownSite))
       ) {
         // Straight to its address, as a browser opens it: the native handler
@@ -1299,7 +1308,19 @@ document.addEventListener("DOMContentLoaded", () => {
     // Every other sign-in window.open: no size, noopener, a _self target, a
     // popup the engine refused, and all of them on Linux. macOS and Linux
     // continue in the current window, Windows asks for a native popup first.
-    if (window.isAuthPopup(url, name)) {
+    let resolvedOpenUrl = url;
+    try {
+      resolvedOpenUrl = new URL(
+        url,
+        window.location.origin + window.location.pathname,
+      ).href;
+    } catch (error) {
+      resolvedOpenUrl = url;
+    }
+    const openAuthBaseUrl = topWindow
+      ? window.location.href
+      : window.pakeConfig?.url || window.location.href;
+    if (window.isAuthPopup(resolvedOpenUrl, name, openAuthBaseUrl)) {
       try {
         const baseUrl = window.location.origin + window.location.pathname;
         const absoluteUrl = new URL(url, baseUrl).href;
