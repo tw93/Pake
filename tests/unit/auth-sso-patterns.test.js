@@ -33,16 +33,18 @@ describe("auth SSO patterns", () => {
     expect(
       isAuthLink("https://acme.cloudflareaccess.com/cdn-cgi/access/login/app"),
     ).toBe(true);
-    expect(isAuthLink("https://api-1234abcd.duosecurity.com/frame/v4/auth")).toBe(
-      true,
-    );
     expect(
-      isAuthLink("https://contoso.b2clogin.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize"),
+      isAuthLink("https://api-1234abcd.duosecurity.com/frame/v4/auth"),
+    ).toBe(true);
+    expect(
+      isAuthLink(
+        "https://contoso.b2clogin.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize",
+      ),
     ).toBe(true);
     expect(isAuthLink("https://auth.pingone.com/env/as/authorize")).toBe(true);
-    expect(isAuthLink("https://sso.pingidentity.com/as/authorization.oauth2")).toBe(
-      true,
-    );
+    expect(
+      isAuthLink("https://sso.pingidentity.com/as/authorization.oauth2"),
+    ).toBe(true);
     expect(isAuthLink("https://idp.example.com/saml/acs")).toBe(true);
     expect(isAuthLink("https://idp.example.com/sso/redirect")).toBe(true);
     expect(isAuthLink("https://fs.example.com/adfs/ls/?wa=wsignin1.0")).toBe(
@@ -85,7 +87,9 @@ describe("auth SSO patterns", () => {
 
   it("does not flag look-alike provider suffix hosts", () => {
     expect(isAuthLink("https://okta.com.evil.test/app")).toBe(false);
-    expect(isAuthLink("https://cloudflareaccess.com.evil.test/app")).toBe(false);
+    expect(isAuthLink("https://cloudflareaccess.com.evil.test/app")).toBe(
+      false,
+    );
     expect(isAuthLink("https://duosecurity.com.evil.test/frame")).toBe(false);
     expect(isAuthLink("https://www.duosecurity.com/pricing")).toBe(false);
     expect(isAuthLink("https://www.pingidentity.com/en.html")).toBe(false);
