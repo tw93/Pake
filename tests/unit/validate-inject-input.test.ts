@@ -2,10 +2,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Command } from 'commander';
+import { getCliProgram } from '@/helpers/cli-program';
 import { validateInjectInput } from '@/utils/validate';
 
 describe('validateInjectInput', () => {
   let dir: string;
+  const inject = getCliProgram().options.find((opt) => opt.long === '--inject');
+
+  function parseInject(...values: string[]) {
+    const command = new Command().addOption(inject!);
+    const args = values.flatMap((value) => ['--inject', value]);
+    command.parse(args, { from: 'user' });
+    return validateInjectInput(command.opts().inject, dir);
+  }
 
   beforeAll(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-inject-'));
@@ -22,6 +32,19 @@ describe('validateInjectInput', () => {
   it('returns no files when nothing is injected', () => {
     expect(validateInjectInput(undefined, dir)).toEqual([]);
     expect(validateInjectInput([], dir)).toEqual([]);
+  });
+
+  it('keeps files across an empty repeated --inject argument', () => {
+    expect(parseInject('style.css', '', 'hotkey.js')).toEqual([
+      'style.css',
+      'hotkey.js',
+    ]);
+  });
+
+  it('still reports a missing file before an empty --inject argument', () => {
+    expect(() => parseInject('missing.js', '')).toThrow(
+      expect.objectContaining({ code: 'INVALID_INPUT' }),
+    );
   });
 
   it('accepts relative and absolute .css and .js files', () => {

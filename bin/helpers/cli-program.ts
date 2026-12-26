@@ -65,8 +65,6 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
       '--inject <files>',
       'Inject local CSS/JS files into the page',
       (val, previous) => {
-        if (!val) return DEFAULT.inject;
-
         // Split by comma and trim whitespace, filter out empty strings
         const files = val
           .split(',')
