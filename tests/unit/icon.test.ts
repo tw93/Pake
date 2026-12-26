@@ -1,4 +1,5 @@
 import fs from 'fs';
+import fsExtra from 'fs-extra';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -107,12 +108,18 @@ it('does not try another favicon source after the build is cancelled', async () 
 });
 
 it('starts the next favicon source while a slow one is still waiting', async () => {
-  const asked: string[] = [];
+  // Keep real file lookups off the fake clock: no cached icon, default ICO available.
+  vi.spyOn(fsExtra, 'pathExists').mockImplementation(
+    async (file) => path.basename(file) === 'icon_256.ico',
+  );
+  const signals: AbortSignal[] = [];
+  let overlapped = false;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, init: { signal: AbortSignal }) => {
-      asked.push(url);
-      if (asked.length > 2) return new Response('', { status: 404 });
+    vi.fn(async (_url: string, init: { signal: AbortSignal }) => {
+      signals.push(init.signal);
+      if (signals.length === 2) overlapped = !signals[0].aborted;
+      if (signals.length > 2) return new Response('', { status: 404 });
       return new Promise((_, reject) => {
         init.signal.addEventListener('abort', () =>
           reject(new Error('timed out')),
@@ -120,26 +127,21 @@ it('starts the next favicon source while a slow one is still waiting', async () 
       });
     }),
   );
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   try {
-    let done = false;
-    void handleIcon(
+    const start = Date.now();
+    const lookup = handleIcon(
       {
         ...DEFAULT_PAKE_OPTIONS,
         name: 'SlowProbe',
         identifier: 'com.pake.slowprobe',
       },
       'https://example.com',
-    ).then(() => (done = true));
-    let waited = 0;
-    while (!done && waited < 120_000) {
-      await vi.advanceTimersByTimeAsync(500);
-      waited += 500;
-    }
-    expect(done).toBe(true);
-    // Two dead sources of 15 seconds each, waited out side by side.
-    expect(waited).toBeLessThanOrEqual(20_000);
-    expect(asked.length).toBeGreaterThan(3);
+    );
+    await Promise.all([lookup, vi.runAllTimersAsync()]);
+    expect(overlapped).toBe(true);
+    expect(Date.now() - start).toBeLessThanOrEqual(20_000);
+    expect(signals.length).toBeGreaterThan(3);
   } finally {
     vi.useRealTimers();
   }
