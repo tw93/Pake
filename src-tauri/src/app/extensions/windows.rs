@@ -317,6 +317,15 @@ fn start_settings(
     }
     let app = app.clone();
     std::thread::spawn(move || {
+        if settings::wait_initial_poll() {
+            let poller = app.clone();
+            if app
+                .run_on_main_thread(move || poll_settings(&poller))
+                .is_err()
+            {
+                return;
+            }
+        }
         while settings::wait_next_poll() {
             let poller = app.clone();
             if app

@@ -76,6 +76,19 @@ const MULTI_PART_PUBLIC_SUFFIXES = [
 function getRootDomain(hostname) {
   const normalized = String(hostname || "").toLowerCase();
   if (!normalized) return "";
+  if (normalized.includes(":") || /^[0-9.]+$/.test(normalized))
+    return normalized;
+  // Use the runtime's PSL result for the app. Foreign redirects still need a
+  // domain when the CLI is running without a configured web address.
+  const domain = window.pakeConfig?.app_domain;
+  if (domain === null) {
+    const host = new URL(window.pakeConfig.url).hostname;
+    if (normalized === host || normalized.endsWith("." + host))
+      return normalized;
+  }
+  if (domain && (normalized === domain || normalized.endsWith("." + domain))) {
+    return domain;
+  }
   const parts = normalized.split(".").filter(Boolean);
   if (parts.length <= 1) return normalized;
   const lastTwo = parts.slice(-2).join(".");

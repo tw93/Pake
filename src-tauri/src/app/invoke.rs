@@ -62,7 +62,14 @@ pub fn parse_title_unread_count(title: &str) -> Option<i64> {
         _ => return None,
     };
     let end = rest.find(closing)?;
-    let raw = rest[..end].trim().trim_end_matches('+').trim();
+    let raw = rest[..end].trim();
+    let raw = raw.strip_suffix('+').unwrap_or(raw).trim_end();
+    if raw.contains(',') {
+        let mut groups = raw.split(',');
+        if !(1..=3).contains(&groups.next()?.len()) || !groups.all(|g| g.len() == 3) {
+            return None;
+        }
+    }
     if raw.is_empty() {
         return None;
     }
@@ -86,15 +93,45 @@ pub fn parse_title_unread_count(title: &str) -> Option<i64> {
     Some(parsed.min(MAX_BADGE_COUNT))
 }
 
-/// The main window's last document title, read again when the window takes focus.
-static LAST_TITLE: Mutex<String> = Mutex::new(String::new());
+// Zero means cleared, positive values are counts. Keep the last parsed state
+// separately so focus can clear a flashing title without storing its content.
+const TITLE_DOT: i64 = -1;
+static LAST_TITLE_STATE: AtomicI64 = AtomicI64::new(0);
+
+fn title_state(title: &str, host: &str) -> i64 {
+    if let Some(n) = parse_title_unread_count(title) {
+        return n;
+    }
+    let chat = ["slack.com", "discord.com"].iter().any(|site| {
+        host == *site
+            || host
+                .strip_suffix(site)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    });
+    if chat && title.trim().starts_with("• ") {
+        return TITLE_DOT;
+    }
+    0
+}
+
+fn title_label(title: i64, notifications: i64) -> Option<String> {
+    if title == TITLE_DOT && notifications == 0 {
+        return Some("•".into());
+    }
+    normalize_badge_count(Some(title.max(notifications))).map(|n| n.to_string())
+}
+
+fn apply_title_badge(app: &AppHandle, notifications: i64) -> Result<(), String> {
+    let label = title_label(TITLE_BADGE_COUNT.load(Ordering::SeqCst), notifications);
+    apply_badge_label(app, label.as_deref())
+}
 
 /// The title count to keep. A page in the background often flashes its title,
 /// swapping `(1) Inbox` for `New message from ...` every second; a title
 /// without a count clears the badge only while the window is in front, where
 /// the user is reading, so the badge does not blink with the flash.
 fn next_title_count(parsed: i64, previous: i64, focused: bool) -> i64 {
-    if parsed == 0 && !focused {
+    if !focused && (parsed == 0 || (parsed == TITLE_DOT && previous > 0)) {
         previous
     } else {
         parsed
@@ -103,12 +140,14 @@ fn next_title_count(parsed: i64, previous: i64, focused: bool) -> i64 {
 
 /// Updates the app unread badge when the main window's document title changes,
 /// unless the page has taken explicit control via `navigator.setAppBadge`.
-pub fn sync_title_unread_badge(app: &AppHandle, title: &str, focused: bool) {
-    if let Ok(mut last) = LAST_TITLE.lock() {
-        title.clone_into(&mut last);
-    }
+pub fn sync_title_unread_badge(app: &AppHandle, title: &str, host: &str, focused: bool) {
+    LAST_TITLE_STATE.store(title_state(title, host), Ordering::SeqCst);
+    update_title_badge(app, focused);
+}
+
+fn update_title_badge(app: &AppHandle, focused: bool) {
     let parsed = next_title_count(
-        parse_title_unread_count(title).unwrap_or(0),
+        LAST_TITLE_STATE.load(Ordering::SeqCst),
         TITLE_BADGE_COUNT.load(Ordering::SeqCst),
         focused,
     );
@@ -117,17 +156,15 @@ pub fn sync_title_unread_badge(app: &AppHandle, title: &str, focused: bool) {
         return;
     }
     let notif_count = BADGE_COUNT.load(Ordering::SeqCst);
-    let effective = normalize_badge_count(Some(parsed.max(notif_count)));
     if parsed != previous || (parsed == 0 && notif_count == 0) {
-        let _ = apply_badge(app, effective);
+        let _ = apply_title_badge(app, notif_count);
     }
 }
 
 /// Re-reads the main window's last title once it is in front, so a count the
 /// page dropped while in the background clears when the user comes back.
 pub fn resync_title_unread_badge(app: &AppHandle) {
-    let title = LAST_TITLE.lock().map(|t| t.clone()).unwrap_or_default();
-    sync_title_unread_badge(app, &title, true);
+    update_title_badge(app, true);
 }
 
 fn apply_badge(app: &AppHandle, count: Option<i64>) -> Result<(), String> {
@@ -593,6 +630,17 @@ struct SystemProxy {
     exclude_simple_hostnames: bool,
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let host = host
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    host.parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+        || host.eq_ignore_ascii_case("localhost")
+        || host.to_ascii_lowercase().ends_with(".localhost")
+}
+
 /// Whether a host skips the system proxy: loopback always, as in every
 /// browser, then each entry of the exceptions list the way macOS reads it: an
 /// address, a CIDR range (`169.254/16`, the default, pads the missing octets),
@@ -604,10 +652,7 @@ fn system_proxy_bypasses(host: &str, proxy: &SystemProxy) -> bool {
     use std::net::IpAddr;
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let address = host.parse::<IpAddr>().ok();
-    if address.is_some_and(|ip| ip.is_loopback())
-        || host.eq_ignore_ascii_case("localhost")
-        || host.to_ascii_lowercase().ends_with(".localhost")
-    {
+    if is_loopback_host(host) {
         return true;
     }
     let mut simple_direct = proxy.exclude_simple_hostnames;
@@ -787,14 +832,16 @@ fn download_client_for_proxy(proxy_url: Option<&str>) -> Result<Client, String> 
     Ok(client)
 }
 
-/// The client for the app's configured proxy. A proxy address the webview
-/// cannot use either (no scheme, an unsupported one) leaves the page loading
-/// directly, so downloads go direct too instead of every one failing.
-fn download_client_for_config(proxy_url: Option<&str>) -> Result<Client, String> {
-    download_client_for_proxy(proxy_url).or_else(|error| {
-        eprintln!("[Pake] Ignoring the proxy for downloads: {error}");
-        download_client_for_proxy(None)
-    })
+/// Return the effective routing choice alongside the client. An unusable
+/// per-app proxy falls back to the system client, including loopback handling.
+fn download_client_for_config(proxy_url: Option<&str>) -> Result<(Client, bool), String> {
+    if let Some(proxy) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
+        match download_client_for_proxy(Some(proxy)) {
+            Ok(client) => return Ok((client, false)),
+            Err(error) => eprintln!("[Pake] Ignoring the proxy for downloads: {error}"),
+        }
+    }
+    Ok((download_client_for_proxy(None)?, true))
 }
 
 #[cfg(test)]
@@ -1109,11 +1156,13 @@ fn trusted_page_url(requested: Option<&str>, actual: Option<&Url>) -> Option<Str
 /// narrow, and the shared connection pool must never share window cookies.
 async fn download_response(
     client: &Client,
+    use_system_proxy: bool,
     mut url: Url,
     user_agent: Option<&str>,
     page_url: Option<&str>,
     mut cookie_for_url: impl FnMut(&Url) -> Option<HeaderValue>,
 ) -> Result<Response, String> {
+    let mut direct = None;
     let mut referrer = page_url.map(str::to_owned);
     let mut redirects = 0;
     loop {
@@ -1128,7 +1177,27 @@ async fn download_response(
             .get(REFERER)
             .and_then(|h| h.to_str().ok())
             .map(str::to_owned);
-        let response = client.execute(request).await.map_err(|e| e.to_string())?;
+        // Recheck each hop. The browser excludes loopback from system proxy routing.
+        // Keep an explicit app proxy and all other destinations on the configured client.
+        let transport = if use_system_proxy && url.host_str().is_some_and(is_loopback_host) {
+            if direct.is_none() {
+                direct = Some(
+                    ClientBuilder::new()
+                        .no_proxy()
+                        .redirect(Policy::none())
+                        .referer(false)
+                        .build()
+                        .map_err(|e| e.to_string())?,
+                );
+            }
+            direct.as_ref().unwrap_or(client)
+        } else {
+            client
+        };
+        let response = transport
+            .execute(request)
+            .await
+            .map_err(|e| e.to_string())?;
         if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             return Ok(response);
         }
@@ -1244,9 +1313,10 @@ pub async fn download_file(
         .map(|state| state.pake_config.proxy_url.clone());
 
     let response = match download_client_for_config(configured_proxy.as_deref()) {
-        Ok(client) => {
+        Ok((client, use_system_proxy)) => {
             download_response(
                 &client,
+                use_system_proxy,
                 url,
                 params.user_agent.as_deref(),
                 page_url.as_deref(),
@@ -1356,8 +1426,7 @@ pub fn set_dock_badge(app: AppHandle, count: Option<i64>) -> Result<(), String> 
     if normalized.is_some() {
         apply_badge(&app, normalized)
     } else {
-        let fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
-        apply_badge(&app, fallback)
+        apply_title_badge(&app, 0)
     }
 }
 
@@ -1369,16 +1438,14 @@ pub fn increment_dock_badge(app: AppHandle) -> Result<(), String> {
     if EXPLICIT_BADGE_ACTIVE.load(Ordering::SeqCst) {
         return Ok(());
     }
-    let effective = next.max(TITLE_BADGE_COUNT.load(Ordering::SeqCst));
-    apply_badge(&app, Some(effective))
+    apply_title_badge(&app, next)
 }
 
 #[command]
 pub fn clear_dock_badge(app: AppHandle) -> Result<(), String> {
     BADGE_COUNT.store(0, Ordering::SeqCst);
     EXPLICIT_BADGE_ACTIVE.store(false, Ordering::SeqCst);
-    let title_fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
-    apply_badge(&app, title_fallback)
+    apply_title_badge(&app, 0)
 }
 
 #[command]
@@ -1389,8 +1456,7 @@ pub fn set_dock_badge_label(app: AppHandle, label: Option<String>) -> Result<(),
     if label.is_some() {
         apply_badge_label(&app, label.as_deref())
     } else {
-        let title_fallback = normalize_badge_count(Some(TITLE_BADGE_COUNT.load(Ordering::SeqCst)));
-        apply_badge(&app, title_fallback)
+        apply_title_badge(&app, 0)
     }
 }
 
@@ -1869,6 +1935,36 @@ mod tests {
     }
 
     #[test]
+    fn redirects_to_loopback_skip_system_proxies_but_not_a_configured_proxy() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for system in [true, false] {
+            let (origin, server) = serve_downloads(|origin| {
+                vec![
+                    (302, Some(origin.join("local").unwrap().to_string())),
+                    (200, None),
+                ]
+            });
+            let client = ClientBuilder::new()
+                .proxy(Proxy::all(origin.as_str()).unwrap())
+                .redirect(Policy::none())
+                .build()
+                .unwrap();
+            let url = Url::parse("http://download.example.test/file").unwrap();
+            runtime
+                .block_on(download_response(&client, system, url, None, None, |_| {
+                    None
+                }))
+                .unwrap();
+            let requests = server.join().unwrap();
+            assert!(requests[0].starts_with("get http://download.example.test/file "));
+            assert_eq!(requests[1].starts_with("get /local "), system);
+        }
+    }
+
+    #[test]
     fn the_system_proxy_carries_downloads_except_for_loopback() {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1986,6 +2082,7 @@ mod tests {
         let response = runtime
             .block_on(download_response(
                 &download_client().unwrap(),
+                true,
                 origin.join("start").unwrap(),
                 Some("Pake-fixture"),
                 Some(
@@ -2035,6 +2132,7 @@ mod tests {
             let response = runtime
                 .block_on(download_response(
                     &download_client().unwrap(),
+                    true,
                     origin,
                     None,
                     None,
@@ -2054,6 +2152,7 @@ mod tests {
             });
             let result = runtime.block_on(download_response(
                 &download_client().unwrap(),
+                true,
                 origin,
                 None,
                 None,
@@ -2069,6 +2168,7 @@ mod tests {
             let (origin, server) = serve_downloads(|_| vec![(302, Some(target.into()))]);
             let result = runtime.block_on(download_response(
                 &download_client().unwrap(),
+                true,
                 origin,
                 None,
                 None,
@@ -2089,6 +2189,7 @@ mod tests {
         runtime
             .block_on(download_response(
                 &download_client().unwrap(),
+                true,
                 origin.clone(),
                 None,
                 None,
@@ -2098,6 +2199,7 @@ mod tests {
         runtime
             .block_on(download_response(
                 &download_client().unwrap(),
+                true,
                 origin,
                 None,
                 None,
@@ -2247,8 +2349,16 @@ mod tests {
     fn an_unusable_proxy_leaves_downloads_direct_like_the_page() {
         for proxy in ["127.0.0.1:7890", "localhost:7890", "ftp://127.0.0.1:21"] {
             assert!(download_client_for_proxy(Some(proxy)).is_err(), "{proxy}");
-            assert!(download_client_for_config(Some(proxy)).is_ok(), "{proxy}");
+            let (_, system) = download_client_for_config(Some(proxy)).unwrap();
+            assert!(system, "{proxy}");
         }
+        assert!(download_client_for_config(None).unwrap().1);
+        assert!(download_client_for_config(Some(" ")).unwrap().1);
+        assert!(
+            !download_client_for_config(Some("http://127.0.0.1:7890"))
+                .unwrap()
+                .1
+        );
     }
 
     #[test]
@@ -2273,6 +2383,9 @@ mod tests {
             "Draft (2) - Docs",
             "(beta) App",
             "(-3) Negative",
+            "(,1) Comma",
+            "(1,2) Decimal",
+            "(7++) Invalid",
         ] {
             assert_eq!(
                 parse_title_unread_count(non_unread),
@@ -2283,9 +2396,24 @@ mod tests {
     }
 
     #[test]
+    fn chat_dots_never_replace_a_number_or_mark_unrelated_titles() {
+        assert_eq!(title_state("• General", "team.slack.com"), TITLE_DOT);
+        assert_eq!(title_state("• Chat", "discord.com"), TITLE_DOT);
+        assert_eq!(title_state("• Chat", "notdiscord.com"), 0);
+        assert_eq!(title_state("• Chat", "slack.com.example"), 0);
+        assert_eq!(title_state("• [2] Chat", "app.slack.com"), 2);
+        assert_eq!(title_label(TITLE_DOT, 7).as_deref(), Some("7"));
+        assert_eq!(title_label(TITLE_DOT, 0).as_deref(), Some("•"));
+        assert_eq!(title_label(next_title_count(0, TITLE_DOT, true), 0), None);
+    }
+
+    #[test]
     fn a_title_without_a_count_clears_the_badge_only_in_front() {
         // A background page flashing between "(1) Inbox" and a message keeps 1.
         assert_eq!(next_title_count(0, 1, false), 1);
+        assert_eq!(next_title_count(TITLE_DOT, 7, false), 7);
+        assert_eq!(next_title_count(TITLE_DOT, 7, true), TITLE_DOT);
+        assert_eq!(next_title_count(TITLE_DOT, 0, false), TITLE_DOT);
         // In front, or once focused again, the count follows the title.
         assert_eq!(next_title_count(0, 1, true), 0);
         // New counts always apply, in front or not.

@@ -23,6 +23,9 @@ use tauri::{AppHandle, Manager};
 
 pub const PAGE: &str = "pake-settings.html";
 pub const PRESET: &str = "pake-settings.json";
+/// Short first settle delay so carried settings apply promptly instead of
+/// waiting a full steady-state interval before the very first probe.
+pub const INITIAL_PROBE_DELAY: Duration = Duration::from_millis(350);
 /// Fast interval while initial carried settings settle or a settings window is active.
 pub const INTERVAL: Duration = Duration::from_secs(2);
 /// Low-frequency background check once settled with no settings window open.
@@ -132,6 +135,19 @@ pub fn wake_poller() {
         state.idle_ticks = 0;
     }
     condvar.notify_all();
+}
+
+/// Waits `INITIAL_PROBE_DELAY` once when the poller starts, waking early on
+/// `stop_polling` or `wake_poller`. Returns `false` once polling has stopped.
+pub fn wait_initial_poll() -> bool {
+    if !polling() {
+        return false;
+    }
+    let (lock, condvar) = poller_sync();
+    if let Ok(state) = lock.lock() {
+        let _ = condvar.wait_timeout(state, INITIAL_PROBE_DELAY);
+    }
+    polling()
 }
 
 /// Sleeps until the next scheduled settings check or an immediate `wake_poller`

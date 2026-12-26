@@ -72,8 +72,8 @@ use app::{
     },
     setup::{set_global_shortcut, set_system_tray},
     window::{
-        open_additional_window_safe, reapply_window_icon, reveal_built_window, save_last_url,
-        set_window, MultiWindowState,
+        open_additional_window_safe, reveal_built_window, save_last_url, set_window,
+        show_app_window, MultiWindowState,
     },
 };
 use util::get_pake_config;
@@ -226,8 +226,7 @@ fn reveal_startup_window(
         if is_popover {
             app::setup::prepare_popover_show(window.app_handle());
         }
-        let _ = window.show();
-        reapply_window_icon(&window);
+        let _ = show_app_window(&window);
 
         // Fixed: Linux fullscreen issue with virtual keyboard
         #[cfg(target_os = "linux")]
@@ -587,6 +586,12 @@ pub fn run_app() {
     }
 
     let (pake_config, tauri_config) = get_pake_config();
+    // Before GTK initializes, give X11 the same program name as the installed
+    // desktop entry. CLI builds retain the executable's normal WM_CLASS.
+    #[cfg(target_os = "linux")]
+    if pake_config.runtime_app {
+        gtk::glib::set_prgname(Some(tauri_config.identifier.as_str()));
+    }
     // A runtime app sets the shell's AppUserModelID to its identifier so
     // shortcuts and toasts group with its windows; CLI apps keep the default.
     #[cfg(windows)]
@@ -681,8 +686,7 @@ pub fn run_app() {
                         app::setup::prepare_popover_show(app);
                     }
                     let _ = window.unminimize();
-                    let _ = window.show();
-                    reapply_window_icon(&window);
+                    let _ = show_app_window(&window);
                     #[cfg(target_os = "macos")]
                     enter_configured_fullscreen(&window);
                     let _ = window.set_focus();
@@ -935,7 +939,14 @@ pub fn run_app() {
                         if !is_popover {
                             let _ = window.minimize();
                         }
-                        let _ = window.hide();
+                        if window.hide().is_ok() {
+                            #[cfg(target_os = "windows")]
+                            if let Some(webview) =
+                                window.app_handle().get_webview_window(window.label())
+                            {
+                                app::window::sync_webview_visibility(&webview, false);
+                            }
+                        }
                         // Cmd+W on a popover hands the keyboard back, as its icon does.
                         #[cfg(target_os = "macos")]
                         if is_popover {
@@ -970,8 +981,7 @@ pub fn run_app() {
                         if is_popover {
                             app::setup::prepare_popover_show(_app);
                         }
-                        let _ = window.show();
-                        reapply_window_icon(&window);
+                        let _ = show_app_window(&window);
                         #[cfg(target_os = "macos")]
                         enter_configured_fullscreen(&window);
                         let _ = window.set_focus();

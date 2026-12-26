@@ -21,19 +21,29 @@ describe('Windows taskbar icon reapplication', () => {
   });
 
   it('reapplies the icon after every explicit window show', () => {
-    for (const source of visibilitySources) {
-      const shows = [...source.matchAll(/let _ = (\w+)\.show\(\);/g)];
-      for (const show of shows) {
-        const followingSource = source.slice(
-          (show.index ?? 0) + show[0].length,
-          (show.index ?? 0) + show[0].length + 160,
-        );
-        // Accept both reapply_window_icon(&window) and reapply_window_icon(window)
-        // when the binding is already a reference (reveal_built_window).
-        expect(followingSource).toMatch(
-          new RegExp(`reapply_window_icon\\(&?${show[1]}\\);`),
-        );
-      }
-    }
+    expect(windowSource).toMatch(
+      /window\.show\(\)\?;\s+sync_webview_visibility\(window, true\);\s+reapply_window_icon\(window\);/,
+    );
+    const shows = visibilitySources.flatMap(
+      (source) => source.match(/\bwindow\.show\(\)/g) ?? [],
+    );
+    expect(shows).toHaveLength(1);
+  });
+
+  it('pairs each window visibility transition with WebView2', () => {
+    const lib = visibilitySources[0];
+    expect(windowSource).toContain(
+      'let webview: &tauri::Webview = window.as_ref();',
+    );
+    expect(windowSource).toContain('webview.show()');
+    expect(windowSource).toContain('webview.hide()');
+    expect(windowSource).toMatch(
+      /window\.hide\(\)\.is_ok\(\) \{\s+sync_webview_visibility\(window, false\);/,
+    );
+    expect(windowSource).toMatch(
+      /if !visible \{\s+sync_webview_visibility\(&window, false\);/,
+    );
+    expect(lib).toContain('sync_webview_visibility(&webview, false)');
+    expect(lib).not.toMatch(/\bwindow\.show\(\)/);
   });
 });

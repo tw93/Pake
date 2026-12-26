@@ -31,6 +31,7 @@ function loadEventHelpers({
     return Promise.resolve();
   };
   const eventListeners = {};
+  const mutationObservers = new Map();
   const elementsById = new Map();
   const localStorageValues = new Map();
   if (initialZoom !== null) {
@@ -46,12 +47,20 @@ function loadEventHelpers({
     children: [],
     addEventListener: () => {},
     appendChild(child) {
+      child.parentNode = this;
       this.children.push(child);
       if (child.id) elementsById.set(child.id, child);
     },
     removeChild(child) {
+      child.parentNode = null;
       this.children = this.children.filter((item) => item !== child);
       if (child.id) elementsById.delete(child.id);
+    },
+    remove() {
+      this.parentNode?.removeChild(this);
+    },
+    setAttribute(name, value) {
+      this[name] = value;
     },
     click() {
       nativeDownloadClicks.push([this.href, this.download]);
@@ -80,6 +89,17 @@ function loadEventHelpers({
     URL,
     Event,
     EventTarget,
+    MutationObserver: class {
+      constructor(callback) {
+        this.callback = callback;
+      }
+      observe(node) {
+        mutationObservers.set(node, this.callback);
+      }
+      disconnect() {
+        mutationObservers.clear();
+      }
+    },
     Notification: function Notification() {},
     setTimeout,
     clearTimeout,
@@ -117,6 +137,7 @@ function loadEventHelpers({
       pakeNativeDownloads: nativeDownloads,
     },
     document: {
+      head: createElement("head"),
       addEventListener: registerListener,
       createElement,
       getElementById: (id) => elementsById.get(id) || null,
@@ -147,6 +168,7 @@ function loadEventHelpers({
   runInNewContext(source, context);
   return {
     ...context,
+    mutationObservers,
     eventListeners,
     invokeCalls,
     localStorageValues,
@@ -184,6 +206,100 @@ function makeClickEvent(anchor) {
 }
 
 describe("event link guard", () => {
+  it("only previews ordinary browser destinations, without disclosing URL details", () => {
+    vi.useFakeTimers();
+    try {
+      const context = loadEventHelpers({ withTauri: true });
+      context.window.pakeConfig.internal_url_regex =
+        "^https://(docs[.])?example[.]com/";
+      context.window.isAuthLink = (url) => url.includes("/signin");
+      runDomReady(context);
+      const { document, eventListeners } = context;
+      const preview = (url, target = "", pointerType = "mouse") => {
+        const anchor = makeAnchor(url, target);
+        anchor.isConnected = true;
+        anchor.contains = () => false;
+        eventListeners.pointerover[0].handler({
+          ...makeClickEvent(anchor),
+          pointerType,
+        });
+        vi.runAllTimers();
+        return document.body.children.at(-1)?.textContent;
+      };
+      expect(
+        preview("https://u:p@else.test:8080/private?q=1#part", "_blank"),
+      ).toBe("https://else.test:8080");
+      eventListeners.pointerout[0].handler({});
+      expect(document.body.children).toHaveLength(0);
+      for (const url of [
+        "https://docs.example.com/help",
+        "https://else.test/signin",
+        "https://else.test/archive.zip",
+        "https://else.test/image.png",
+        "mailto:mail@example.com",
+        "bad url",
+      ]) {
+        expect(preview(url)).toBeUndefined();
+      }
+      expect(preview("https://else.test", "_parent")).toBeUndefined();
+      expect(preview("https://else.test", "", "touch")).toBeUndefined();
+      expect(preview("https://else.test/image.png", "_new")).toBe(
+        "https://else.test",
+      );
+      expect(context.invokeCalls).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears stale previews and keeps the hint away from the moving pointer", () => {
+    vi.useFakeTimers();
+    try {
+      const context = loadEventHelpers({ withTauri: true });
+      runDomReady(context);
+      const { window, document, eventListeners, mutationObservers } = context;
+      window.innerHeight = 600;
+      const anchor = makeAnchor("https://first.test/dest");
+      anchor.isConnected = true;
+      anchor.parentElement = document.body;
+      anchor.contains = () => false;
+      const enter = () => {
+        eventListeners.pointerover[0].handler({
+          ...makeClickEvent(anchor),
+          pointerType: "mouse",
+          clientY: 502,
+        });
+        vi.runAllTimers();
+        return document.body.children.at(-1);
+      };
+      const hint = enter();
+      expect(hint.textContent).toBe("https://first.test");
+      hint.offsetHeight = 68;
+      eventListeners.pointermove[0].handler({ clientY: 535 });
+      expect(hint.style.bottom).toBe("auto");
+      // The same relative link now resolves against a different base.
+      anchor.href = "https://second.test/dest";
+      mutationObservers.get(document.head)();
+      expect(document.body.children).toHaveLength(0);
+      expect(enter().textContent).toBe("https://second.test");
+      anchor.isConnected = false;
+      mutationObservers.get(document.body)();
+      expect(document.body.children).toHaveLength(0);
+      expect(mutationObservers.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never previews links for embedded frames or forced internal navigation", () => {
+    for (const topWindow of [{}, null]) {
+      const context = loadEventHelpers({ withTauri: true, topWindow });
+      context.window.pakeConfig.force_internal_navigation = !topWindow;
+      runDomReady(context);
+      expect(context.eventListeners.pointerover).toBeUndefined();
+    }
+  });
+
   it("uses native Windows downloads once for same-origin files without IPC", () => {
     const context = loadEventHelpers({
       withTauri: true,
@@ -967,6 +1083,40 @@ describe("event link guard", () => {
     expect(getRootDomain("bob.github.io")).toBe("bob.github.io");
     expect(getRootDomain("m.bilibili.com")).toBe("bilibili.com");
     expect(getRootDomain("www.bilibili.com")).toBe("bilibili.com");
+  });
+
+  it("keeps IPs and hosted tenants separate while allowing app subdomains", () => {
+    const { getRootDomain, createInternalUrlMatcher, window } =
+      loadEventHelpers();
+    expect(getRootDomain("10.0.0.1")).not.toBe(getRootDomain("192.168.0.1"));
+    window.pakeConfig = { app_domain: "alice.s3.amazonaws.com" };
+    const matches = createInternalUrlMatcher("");
+    const base = "https://app.alice.s3.amazonaws.com";
+    expect(matches("https://alice.s3.amazonaws.com", base)).toBe(true);
+    expect(matches("https://bob.s3.amazonaws.com", base)).toBe(false);
+    expect(matches("https://notalice.s3.amazonaws.com", base)).toBe(false);
+    expect(createInternalUrlMatcher("^https://only.test/")(base, base)).toBe(
+      false,
+    );
+  });
+
+  it("never grants a suffix or localhost implicit access to all subdomains", () => {
+    const { createInternalUrlMatcher, window } = loadEventHelpers();
+    for (const host of [
+      "github.io",
+      "gitlab.io",
+      "pages.dev",
+      "localhost",
+      "vercel.app",
+    ]) {
+      window.pakeConfig = { url: "https://" + host, app_domain: null };
+      const matches = createInternalUrlMatcher("");
+      expect(matches("https://a." + host, "https://" + host)).toBe(false);
+      expect(
+        matches("https://www.example.org", "https://shop.example.org"),
+      ).toBe(true);
+      expect(matches("https://" + host + "/doc", "https://" + host)).toBe(true);
+    }
   });
 
   it("navigates macOS auth URLs in the current window", () => {

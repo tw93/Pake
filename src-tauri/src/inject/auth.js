@@ -114,6 +114,11 @@ function matchesAuthUrl(url, baseUrl = window.location.href) {
     const enterpriseHostPatterns = [
       /^(?!www\.)[a-z0-9-]+\.okta\.com$/,
       /^(?!www\.)[a-z0-9-]+\.onelogin\.com$/,
+      /^(?!www\.)[a-z0-9-]+\.cloudflareaccess\.com$/,
+      /^(?!www\.)[a-z0-9-]+\.duosecurity\.com$/,
+      /^(?!www\.)[a-z0-9-]+\.b2clogin\.com$/,
+      /^auth\.pingone\.(?:com|eu|asia|ca|com\.au)$/,
+      /^(?!www\.)[a-z0-9-]+\.pingidentity\.com$/,
     ];
     const enterprisePathPatterns = [
       /\/saml2?\/(sso|acs|login|metadata|consume|redirect|callback|continue)/,

@@ -529,6 +529,9 @@ fn start_settings() {
         return;
     }
     std::thread::spawn(|| {
+        if settings::wait_initial_poll() {
+            dispatch::Queue::main().exec_async(poll_settings);
+        }
         while settings::wait_next_poll() {
             dispatch::Queue::main().exec_async(poll_settings);
         }

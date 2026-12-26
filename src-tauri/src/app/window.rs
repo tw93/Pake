@@ -363,6 +363,36 @@ fn global_api_name_script(url_type: &str, custom_js: &str) -> Option<&'static st
     }
 }
 
+/// Desktop builders wrap styles and user code in adjacent IIFEs. Install
+/// them separately so a JS syntax error cannot prevent the stylesheet from
+/// parsing. Only recognize the builder envelope, never split a CLI script.
+fn desktop_scripts(script: &str) -> (&str, Option<&str>) {
+    const STYLE: &str = "(function () {\n  var css = ";
+    const START_JS: &str = "\n\n(function () {\n  function runCustom() {\n";
+    if script.starts_with(STYLE) {
+        if let Some(index) = script.find(START_JS) {
+            let (css, js) = script.split_at(index);
+            if css.ends_with("\n})();") {
+                return (css, Some(js.trim_start()));
+            }
+        }
+    }
+    (script, None)
+}
+
+#[cfg(test)]
+#[test]
+fn a_broken_personal_script_is_separate_from_its_style() {
+    let style = "(function () {\n  var css = \"a{}\";\n})();";
+    let js = "(function () {\n  function runCustom() {\nconst = ;\n  }\n})();";
+    let combined = format!("{style}\n\n{js}");
+    assert_eq!(desktop_scripts(&combined), (style, Some(js)));
+    assert_eq!(desktop_scripts(js), (js, None));
+    assert_eq!(desktop_scripts(style), (style, None));
+    let raw = format!("// custom\n{combined}");
+    assert_eq!(desktop_scripts(&raw), (raw.as_str(), None));
+}
+
 /// Whether a page's new-window request gets a window of its own: always with
 /// `--new-window`, and without it for a blank popup and for one that asks for
 /// a size.
@@ -859,14 +889,36 @@ pub fn open_additional_window_safe(app: &AppHandle) {
     }
 }
 
+// Tauri toggles the outer HWND independently of the WebView2 child. Wry maps
+// Webview::hide/show to SetIsVisible without suspending media or the JS session.
+pub fn sync_webview_visibility(window: &WebviewWindow, visible: bool) {
+    if cfg!(target_os = "windows") {
+        let webview: &tauri::Webview = window.as_ref();
+        let result = if visible {
+            webview.show()
+        } else {
+            webview.hide()
+        };
+        if let Err(error) = result {
+            eprintln!("[Pake] Could not update webview visibility: {error}");
+        }
+    }
+}
+
+pub fn show_app_window(window: &WebviewWindow) -> tauri::Result<()> {
+    window.show()?;
+    sync_webview_visibility(window, true);
+    reapply_window_icon(window);
+    Ok(())
+}
+
 /// Show a window that was built hidden once content is ready (or the fallback
 /// timer fires). No-ops when already visible so page-load and fallback can race.
 pub fn reveal_built_window(window: &WebviewWindow) {
     if window.is_visible().unwrap_or(true) {
         return;
     }
-    let _ = window.show();
-    reapply_window_icon(window);
+    let _ = show_app_window(window);
     #[cfg(target_os = "macos")]
     enter_configured_fullscreen(window);
     let _ = window.set_focus();
@@ -926,7 +978,9 @@ pub fn popover_visible(app: &AppHandle) -> bool {
 /// and the activation shortcut so secondary windows are not left on screen.
 pub fn hide_all_app_windows(app: &AppHandle) {
     for window in app.webview_windows().values() {
-        let _ = window.hide();
+        if window.hide().is_ok() {
+            sync_webview_visibility(window, false);
+        }
     }
 }
 
@@ -954,8 +1008,7 @@ pub fn show_all_app_windows(app: &AppHandle, init_fullscreen: bool) {
     let windows = app.webview_windows();
     for window in windows.values() {
         let _ = window.unminimize();
-        let _ = window.show();
-        reapply_window_icon(window);
+        let _ = show_app_window(window);
         #[cfg(target_os = "linux")]
         if init_fullscreen && !window.is_fullscreen().unwrap_or(false) {
             let _ = window.set_fullscreen(true);
@@ -1019,7 +1072,7 @@ pub fn open_extension_window(app: &AppHandle, url: Url, title: &str) -> tauri::R
     window.set_title(title)?;
     window.set_size(tauri::LogicalSize::new(440.0, 640.0))?;
     window.unminimize()?;
-    window.show()?;
+    show_app_window(&window)?;
     window.set_focus()
 }
 
@@ -1419,7 +1472,15 @@ fn build_window(
     if let Some(script) = global_api_name_script(&window_config.url_type, custom_js) {
         window_builder = window_builder.initialization_script(script);
     }
-    window_builder = window_builder.initialization_script(custom_js);
+    let (first, second) = if config.runtime_custom_js.is_some() {
+        desktop_scripts(custom_js)
+    } else {
+        (custom_js, None)
+    };
+    window_builder = window_builder.initialization_script(first);
+    if let Some(script) = second {
+        window_builder = window_builder.initialization_script(script);
+    }
 
     #[cfg(target_os = "windows")]
     let mut windows_browser_args = String::from(default_windows_browser_args());
@@ -1517,14 +1578,20 @@ fn build_window(
         let configured_url_type = window_config.url_type.clone();
         let default_title = effective_title.to_string();
         window_builder = window_builder.on_document_title_changed(move |window, title| {
+            let current_url = window.url();
             if !is_page_popup && window.label() == "pake" {
                 crate::app::invoke::sync_title_unread_badge(
                     window.app_handle(),
                     &title,
+                    current_url
+                        .as_ref()
+                        .ok()
+                        .and_then(Url::host_str)
+                        .unwrap_or_default(),
                     window.is_focused().unwrap_or(true),
                 );
             }
-            if let Ok(current_url) = window.url() {
+            if let Ok(current_url) = current_url {
                 let foreign =
                     foreign_host_title(&configured_url, &configured_url_type, &current_url, &title);
                 record_document_title(
@@ -1740,6 +1807,9 @@ fn build_window(
     window_builder = window_builder.on_navigation(|_| true);
 
     let window = window_builder.build()?;
+    if !visible {
+        sync_webview_visibility(&window, false);
+    }
 
     #[cfg(target_os = "linux")]
     {
@@ -1747,7 +1817,7 @@ fn build_window(
             crate::app::header_bar::install(&window);
         }
         if visible {
-            window.show()?;
+            show_app_window(&window)?;
         }
     }
 
@@ -2227,6 +2297,12 @@ fn extensions_run(config: &PakeConfig) -> bool {
 fn page_config(window_config: &WindowConfig, extensions_run: bool, page_popup: bool) -> String {
     let mut value = serde_json::to_value(window_config).unwrap_or_default();
     if let Some(object) = value.as_object_mut() {
+        // Use the same public suffix data as native navigation for the configured site.
+        if let Ok(url) = Url::parse(&window_config.url) {
+            // Null means exact-host matching, including private suffixes, IPs and localhost.
+            let domain = url.domain().and_then(psl::domain_str);
+            object.insert("app_domain".into(), serde_json::json!(domain));
+        }
         if !extensions_run {
             object.insert("site_styles".into(), true.into());
         }
@@ -2245,6 +2321,30 @@ fn page_config(window_config: &WindowConfig, extensions_run: bool, page_popup: b
 mod site_style_tests {
     use super::page_config;
     use crate::app::config::PakeConfig;
+
+    #[test]
+    fn page_domain_separates_hosted_tenants_and_ip_addresses() {
+        let config: PakeConfig = serde_json::from_str(include_str!("../../pake.json")).unwrap();
+        let mut window = config.windows[0].clone();
+        for (host, expected) in [
+            ("app.alice.s3.amazonaws.com", Some("alice.s3.amazonaws.com")),
+            ("10.0.0.1", None),
+            ("dev.localhost", Some("dev.localhost")),
+            ("localhost", None),
+            ("github.io", None),
+            ("gitlab.io", None),
+            ("pages.dev", None),
+        ] {
+            window.url = format!("https://{host}/");
+            let page: serde_json::Value =
+                serde_json::from_str(&page_config(&window, true, false)).unwrap();
+            assert_eq!(
+                page.get("app_domain"),
+                Some(&serde_json::json!(expected)),
+                "{host}"
+            );
+        }
+    }
 
     #[test]
     fn site_styles_turn_off_only_where_extensions_run() {
