@@ -144,6 +144,13 @@ jobs:
             exit 1
           fi
 
+      - name: Check agent guidance budget
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          python3 scripts/check_guidance_budget.py
+          python3 scripts/check_guidance_budget.py --self-test
+
       - name: Run Fast Test Suite
         shell: bash
         run: PAKE_CREATE_APP=1 node tests/index.js --no-build
