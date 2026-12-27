@@ -4,7 +4,11 @@ export default async function combineFiles(files: string[], output: string) {
   const contents = await Promise.all(
     files.map(async (file) => {
       if (file.toLowerCase().endsWith('.css')) {
-        const fileContent = await fs.readFile(file, 'utf-8');
+        // A byte order mark would become part of the first selector.
+        const fileContent = (await fs.readFile(file, 'utf-8')).replace(
+          /^\uFEFF/,
+          '',
+        );
         return `window.addEventListener('DOMContentLoaded', (_event) => {
         const css = ${JSON.stringify(fileContent)};
         if (typeof window.__PAKE_INJECT_STYLE__ === 'function') {

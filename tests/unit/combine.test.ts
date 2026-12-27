@@ -74,6 +74,17 @@ describe('combineFiles', () => {
     expect(result).toContain(JSON.stringify('body { color: red; }'));
   });
 
+  it('drops a byte order mark, which would break the first CSS rule', async () => {
+    const cssFile = path.join(dir, 'bom.css');
+    const out = path.join(dir, 'out-bom-css.js');
+    await fs.writeFile(cssFile, '\uFEFFbody { color: red; }');
+
+    await combineFiles([cssFile], out);
+    const result = await fs.readFile(out, 'utf-8');
+
+    expect(result).toContain(JSON.stringify('body { color: red; }'));
+  });
+
   it('returns the input file list', async () => {
     const jsFile = path.join(dir, 'ret.js');
     const out = path.join(dir, 'out-ret.js');

@@ -853,7 +853,8 @@ function hasWindowsGnuToolchain() {
 async function combineFiles(files, output) {
     const contents = await Promise.all(files.map(async (file) => {
         if (file.toLowerCase().endsWith('.css')) {
-            const fileContent = await fs$1.readFile(file, 'utf-8');
+            // A byte order mark would become part of the first selector.
+            const fileContent = (await fs$1.readFile(file, 'utf-8')).replace(/^\uFEFF/, '');
             return `window.addEventListener('DOMContentLoaded', (_event) => {
         const css = ${JSON.stringify(fileContent)};
         if (typeof window.__PAKE_INJECT_STYLE__ === 'function') {
@@ -4441,7 +4442,9 @@ async function loadConfigFile(configPath, validKeys, loadOptions = {}) {
     }
     let parsed;
     try {
-        parsed = JSON.parse(await fsExtra.readFile(configPath, 'utf8'));
+        // Windows editors and PowerShell may save UTF-8 with a byte order mark.
+        const content = await fsExtra.readFile(configPath, 'utf8');
+        parsed = JSON.parse(content.replace(/^\uFEFF/, ''));
     }
     catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
