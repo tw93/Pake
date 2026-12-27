@@ -334,7 +334,7 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
     .addOption(
       new Option(
         '--install',
-        'Auto-install app to /Applications (macOS) after build and remove local bundle',
+        "Install the app after build: /Applications (macOS) or the current user's app menu (Linux)",
       )
         .default(DEFAULT.install)
         .hideHelp(),

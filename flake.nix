@@ -13,7 +13,7 @@
     {
       packages = forAllSystems (pkgs: rec {
         default = pake-cli;
-        pake-cli = pkgs.callPackage ./nix/pake-cli.nix { };
+        pake-cli = pkgs.callPackage ./nix/pake-cli.nix { inherit pake-run; };
         pake-run = pkgs.callPackage ./nix/pake-run.nix { };
       });
 

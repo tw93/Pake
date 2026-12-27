@@ -5,6 +5,9 @@ import BaseBuilder from './BaseBuilder';
 import { PakeAppOptions } from '@/types';
 import { shellExec, type ShellCommand } from '@/utils/shell';
 import { execa } from 'execa';
+import { installLinuxApp } from '@/helpers/linux-install';
+import { npmDirectory } from '@/utils/dir';
+import { PakeError } from '@/utils/error';
 import { generateLinuxPackageName } from '@/utils/name';
 import {
   LINUX_TARGET_TYPES,
@@ -65,6 +68,14 @@ export default class LinuxBuilder extends BaseBuilder {
   async build(url: string) {
     this.compiled = false;
     this.currentBuildType = '';
+    // --install needs the executable only, whatever formats were requested.
+    if (this.options.install) {
+      this.options.bundle = false;
+      await this.buildAndCopy(url, 'deb', false);
+      await this.installForCurrentUser();
+      return;
+    }
+
     // --no-bundle: build the executable once with no per-format packaging loop.
     if (this.options.bundle === false) {
       await this.buildAndCopy(url, 'deb');
@@ -133,6 +144,35 @@ export default class LinuxBuilder extends BaseBuilder {
         `✼ Skipped failed Linux targets: ${failed.join(', ')}. Other formats built successfully.`,
       );
     }
+  }
+
+  private async installForCurrentUser() {
+    const { name = 'pake-app', displayName = name, keepBinary } = this.options;
+    const binaryPath = path.resolve(this.getRawBinaryPath(name));
+    logger.info(`- Installing ${displayName} for the current user...`);
+    let installed: string;
+    try {
+      installed = await installLinuxApp(
+        binaryPath,
+        this.getBinaryName(name),
+        name,
+      );
+    } catch (error) {
+      throw new PakeError(
+        `Failed to install ${displayName}: ${error instanceof Error ? error.message : String(error)}`,
+        {
+          code: 'BUILD_FAILED',
+          hint: `The executable is still available at ${binaryPath}.`,
+        },
+      );
+    }
+    if (!keepBinary) {
+      await fsExtra.remove(binaryPath);
+      this.removeArtifact(binaryPath);
+    }
+    await this.recordArtifact(installed, 'binary');
+    logger.success('✔ Build success!');
+    logger.success(`✔ ${displayName} installed to`, installed);
   }
 
   private async ensureArchPackagingTools() {

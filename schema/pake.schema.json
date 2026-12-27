@@ -270,7 +270,7 @@
     },
     "install": {
       "type": "boolean",
-      "description": "macOS only: move the built app into /Applications.",
+      "description": "Install the built app into /Applications (macOS) or the current user's app menu (Linux).",
       "default": false
     },
     "camera": {

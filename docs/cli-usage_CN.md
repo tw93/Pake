@@ -37,11 +37,10 @@ source ~/.bashrc
 **Nix（Linux，需启用 flakes）：**
 
 ```bash
-nix run github:tw93/Pake -- https://github.com --name GitHub --no-bundle
-
-# 在 NixOS 上启动生成的应用，并提供所需的 TLS、编解码器和 GTK 配置
-nix run github:tw93/Pake#pake-run -- ./github-binary
+nix run github:tw93/Pake -- https://github.com --name GitHub --install
 ```
+
+之后即可从应用菜单打开，NixOS 同样适用：应用通过 `pake-run` 启动，由它提供所需的 TLS、编解码器和 GTK 模块，其依赖库会保留到应用被卸载。用 `--no-bundle` 构建的可执行文件可通过 `nix run github:tw93/Pake#pake-run -- ./<name>-binary` 启动。
 
 flake 已包含 Node.js、Rust 和系统库，无需安装下面的前置条件。依赖和构建产物缓存在 `~/.cache/pake`。
 
@@ -525,12 +524,21 @@ pake https://github.com --name GitHub --keep-binary
 
 #### [install]
 
-将构建出的 macOS 应用直接安装到 `/Applications`，默认为 `false`，仅适用于 macOS，适合本地开发和快速验证。启用后 Pake 会构建 `.app` 包，将其复制到 `/Applications`，如果已存在同名应用则先替换，并在安装成功后删除当前工作目录中的本地 `.app`。如果安装失败，当前目录中的 `.app` 会被保留。
+直接安装构建出的应用，而不是在当前目录留下安装包，默认为 `false`，仅适用于 macOS 和 Linux。
+
+**macOS**：Pake 会构建 `.app` 包，将其复制到 `/Applications`，如果已存在同名应用则先替换，并在安装成功后删除当前工作目录中的本地 `.app`。如果安装失败，当前目录中的 `.app` 会被保留。
+
+**Linux**：Pake 为当前用户安装应用并添加到应用菜单，无需 root 权限或包管理器，`--targets` 会被忽略。再次运行同一命令即可更新，删除以下两个路径即可卸载：
+
+- `~/.local/share/pake/<name>`
+- `~/.local/share/applications/com.pake.<name>.desktop`
+
+`<name>` 是小写并以连字符连接的应用名，设置了 `XDG_DATA_HOME` 时以它代替 `~/.local/share`。
 
 ```shell
 --install
 
-# 示例：构建并直接安装到 /Applications
+# 示例：构建并安装
 pake https://github.com --name GitHub --install
 ```
 

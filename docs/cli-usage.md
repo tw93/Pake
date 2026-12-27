@@ -37,11 +37,10 @@ source ~/.bashrc
 **Nix (Linux, flakes):**
 
 ```bash
-nix run github:tw93/Pake -- https://github.com --name GitHub --no-bundle
-
-# Start the resulting app with the TLS, codec and GTK settings it needs on NixOS
-nix run github:tw93/Pake#pake-run -- ./github-binary
+nix run github:tw93/Pake -- https://github.com --name GitHub --install
 ```
+
+The app then opens from the app menu, on NixOS too: it starts through `pake-run`, which supplies the TLS, codec and GTK modules it needs, and its libraries are kept until you uninstall it. Start an executable built with `--no-bundle` with `nix run github:tw93/Pake#pake-run -- ./<name>-binary`.
 
 The flake provides Node.js, Rust and the system libraries, so the prerequisites below do not apply. Crates and build output are cached in `~/.cache/pake`.
 
@@ -531,14 +530,21 @@ macOS only: build the `.app` and skip DMG packaging, good for debugging. Default
 
 #### [install]
 
-Install the built macOS app directly into `/Applications`. Default is `false`.
+Install the built app instead of leaving an installer in the current directory. macOS and Linux only. Default is `false`.
 
-This option is macOS-only and is intended for local development or quick testing. When enabled, Pake builds an `.app` bundle, copies it into `/Applications`, replaces any existing app with the same name, and removes the local bundle after a successful install. If the install fails, the local `.app` is kept in the current working directory.
+**macOS**: Pake builds an `.app` bundle, copies it into `/Applications`, replaces any existing app with the same name, and removes the local bundle after a successful install. If the install fails, the local `.app` is kept in the current working directory.
+
+**Linux**: Pake installs the app for the current user, without root or a package manager, and adds it to the app menu. Any `--targets` value is ignored. Run the same command again to update the app, or delete these two paths to uninstall it:
+
+- `~/.local/share/pake/<name>`
+- `~/.local/share/applications/com.pake.<name>.desktop`
+
+`<name>` is the lowercase, hyphenated app name, and `XDG_DATA_HOME` replaces `~/.local/share` when set.
 
 ```shell
 --install
 
-# Example: Build and install directly to /Applications
+# Example: Build and install
 pake https://github.com --name GitHub --install
 ```
 

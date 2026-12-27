@@ -2768,6 +2768,84 @@ WinBuilder.GNU_ARCH_MAPPINGS = {
     x64: 'x86_64-pc-windows-gnu',
 };
 
+/** Set by the Nix package: the store path of the pake-run launcher. */
+const NIX_RUNTIME_ENV = 'PAKE_NIX_RUNTIME';
+function getDataHome() {
+    const dataHome = process.env.XDG_DATA_HOME;
+    // The XDG spec says relative values must be ignored.
+    return dataHome && path.isAbsolute(dataHome)
+        ? dataHome
+        : path.join(os.homedir(), '.local', 'share');
+}
+/** Quote one Exec argument, then escape it as a desktop entry string. */
+function quoteDesktopExec(argument) {
+    const quoted = argument.replace(/(["`$\\])/g, '\\$1').replace(/%/g, '%%');
+    return `"${quoted.replace(/\\/g, '\\\\')}"`;
+}
+function localizeDesktopEntry(content, command, iconPath) {
+    return (content
+        .split('\n')
+        // Unlike a package, a personal web app should not offer itself as a
+        // handler for every HTML file.
+        .filter((line) => line && !line.startsWith('MimeType='))
+        .map((line) => {
+        if (line.startsWith('Exec=')) {
+            return `Exec=${command.map(quoteDesktopExec).join(' ')}`;
+        }
+        if (line.startsWith('Icon=')) {
+            return `Icon=${iconPath.replace(/\\/g, '\\\\')}`;
+        }
+        return line;
+    })
+        .join('\n') + '\n');
+}
+/**
+ * Install a built executable for the current user, without a package manager:
+ * the app goes to <data home>/pake/<name>, plus one desktop entry. Returns the
+ * installed executable.
+ */
+async function installLinuxApp(binaryPath, binaryName, name) {
+    const linuxName = generateLinuxPackageName(name);
+    const desktopFile = `com.pake.${linuxName}.desktop`;
+    const dataHome = getDataHome();
+    const appDir = path.join(dataHome, 'pake', linuxName);
+    const stagingDir = `${appDir}.new`;
+    const tauriDir = path.join(npmDirectory, 'src-tauri');
+    const config = await fsExtra.readJSON(path.join(tauriConfigDirectory, 'tauri.conf.json'));
+    await fsExtra.remove(stagingDir);
+    try {
+        // bin/ and lib/<product name>/ is where Tauri looks for its resources.
+        const stagedBinary = path.join(stagingDir, 'bin', binaryName);
+        await fsExtra.copy(binaryPath, stagedBinary);
+        await fsExtra.chmod(stagedBinary, 0o755);
+        const resourceDir = path.join(stagingDir, 'lib', config.productName ?? linuxName);
+        for (const resource of config.bundle.resources ?? []) {
+            await fsExtra.copy(path.join(tauriDir, resource), path.join(resourceDir, resource));
+        }
+        await fsExtra.copy(path.resolve(tauriDir, config.bundle.icon[0]), path.join(stagingDir, 'icon.png'));
+        await fsExtra.move(stagingDir, appDir, { overwrite: true });
+    }
+    finally {
+        await fsExtra.remove(stagingDir);
+    }
+    const installedBinary = path.join(appDir, 'bin', binaryName);
+    const command = [installedBinary];
+    const nixRuntime = process.env[NIX_RUNTIME_ENV];
+    if (nixRuntime) {
+        // A GC root in the app folder keeps the libraries the app is linked
+        // against for as long as it is installed.
+        const runtime = path.join(appDir, 'runtime');
+        await shellExec({
+            executable: 'nix-store',
+            args: ['--realise', nixRuntime, '--add-root', runtime],
+        });
+        command.unshift(path.join(runtime, 'bin', 'pake-run'));
+    }
+    const entry = await fsExtra.readFile(path.join(tauriDir, 'assets', desktopFile), 'utf8');
+    await fsExtra.outputFile(path.join(dataHome, 'applications', desktopFile), localizeDesktopEntry(entry, command, path.join(appDir, 'icon.png')));
+    return installedBinary;
+}
+
 class LinuxBuilder extends BaseBuilder {
     constructor(options) {
         super(options);
@@ -2810,6 +2888,13 @@ class LinuxBuilder extends BaseBuilder {
     async build(url) {
         this.compiled = false;
         this.currentBuildType = '';
+        // --install needs the executable only, whatever formats were requested.
+        if (this.options.install) {
+            this.options.bundle = false;
+            await this.buildAndCopy(url, 'deb', false);
+            await this.installForCurrentUser();
+            return;
+        }
         // --no-bundle: build the executable once with no per-format packaging loop.
         if (this.options.bundle === false) {
             await this.buildAndCopy(url, 'deb');
@@ -2868,6 +2953,28 @@ class LinuxBuilder extends BaseBuilder {
         if (failed.length > 0) {
             logger.warn(`✼ Skipped failed Linux targets: ${failed.join(', ')}. Other formats built successfully.`);
         }
+    }
+    async installForCurrentUser() {
+        const { name = 'pake-app', displayName = name, keepBinary } = this.options;
+        const binaryPath = path.resolve(this.getRawBinaryPath(name));
+        logger.info(`- Installing ${displayName} for the current user...`);
+        let installed;
+        try {
+            installed = await installLinuxApp(binaryPath, this.getBinaryName(name), name);
+        }
+        catch (error) {
+            throw new PakeError(`Failed to install ${displayName}: ${error instanceof Error ? error.message : String(error)}`, {
+                code: 'BUILD_FAILED',
+                hint: `The executable is still available at ${binaryPath}.`,
+            });
+        }
+        if (!keepBinary) {
+            await fsExtra.remove(binaryPath);
+            this.removeArtifact(binaryPath);
+        }
+        await this.recordArtifact(installed, 'binary');
+        logger.success('✔ Build success!');
+        logger.success(`✔ ${displayName} installed to`, installed);
     }
     async ensureArchPackagingTools() {
         const requiredTools = [
@@ -4280,7 +4387,7 @@ ${green('|_|   \\__,_|_|\\_\\___|  can turn any webpage into a desktop app with 
         .default(DEFAULT_PAKE_OPTIONS.iterativeBuild)
         .hideHelp())
         .addOption(new Option('--new-window', 'Allow sites to open new windows (for auth flows, tabs, branches)').default(DEFAULT_PAKE_OPTIONS.newWindow))
-        .addOption(new Option('--install', 'Auto-install app to /Applications (macOS) after build and remove local bundle')
+        .addOption(new Option('--install', "Install the app after build: /Applications (macOS) or the current user's app menu (Linux)")
         .default(DEFAULT_PAKE_OPTIONS.install)
         .hideHelp())
         .addOption(new Option('--camera', 'Request camera permission on macOS')

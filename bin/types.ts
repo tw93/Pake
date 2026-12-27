@@ -165,7 +165,8 @@ export interface PakeCliOptions {
   // Allow sites to open new windows, default false
   newWindow: boolean;
 
-  // Auto-install app to /Applications (macOS) after build, default false
+  // Install the app after build: /Applications (macOS) or the current user's
+  // app menu (Linux), default false
   install: boolean;
 
   // Request camera entitlement on macOS, default false

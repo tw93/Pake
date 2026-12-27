@@ -41,7 +41,7 @@ pake https://excalidraw.com --name Excalidraw
 
 Pake fetches the site icon, sets up the Rust toolchain if this is the first build, and writes the installer into the current folder: a `.dmg` on macOS, an `.msi` on Windows, and `.deb` plus AppImage on Debian and Ubuntu (`.rpm` plus AppImage on Fedora and other RPM distros). The first build downloads and compiles dependencies, so expect several minutes; later builds take much less.
 
-Open the installer as you would any other app. On macOS you can skip the DMG and install straight into `/Applications` with `--install`.
+Open the installer as you would any other app. On macOS you can skip the DMG and install straight into `/Applications` with `--install`. On Linux the same option adds the app to your app menu without a package manager.
 
 ## Adjust the window
 

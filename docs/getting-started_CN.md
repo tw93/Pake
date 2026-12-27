@@ -41,7 +41,7 @@ pake https://excalidraw.com --name Excalidraw
 
 Pake 会自动取网站图标，第一次打包时顺带装好 Rust 工具链，然后把安装包写到当前目录，macOS 上是 `.dmg`，Windows 上是 `.msi`，Debian 和 Ubuntu 上是 `.deb` 加 AppImage，Fedora 这类 RPM 系发行版上是 `.rpm` 加 AppImage。第一次要下载和编译依赖，通常要等几分钟，之后再打包就快多了。
 
-安装包像普通应用一样打开就行，macOS 上加 `--install` 可以跳过 DMG，直接装进 `/Applications`。
+安装包像普通应用一样打开就行，macOS 上加 `--install` 可以跳过 DMG，直接装进 `/Applications`。在 Linux 上，同一选项无需包管理器即可把应用添加到应用菜单。
 
 ## 调整窗口
 

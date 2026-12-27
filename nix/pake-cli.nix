@@ -15,6 +15,8 @@
   wget,
   file,
   gnutar,
+  nix,
+  pake-run,
   webkitgtk_4_1,
   gtk3,
   libsoup_3,
@@ -112,6 +114,8 @@ stdenv.mkDerivation (finalAttrs: {
       --run 'export CARGO_HOME="''${XDG_CACHE_HOME:-$HOME/.cache}/pake/cargo"' \
       --run 'export CARGO_TARGET_DIR="''${XDG_CACHE_HOME:-$HOME/.cache}/pake/target"' \
       --run 'mkdir -p "$CARGO_HOME" "$CARGO_TARGET_DIR"' \
+      --suffix PATH : ${lib.makeBinPath [ nix ]} \
+      --set PAKE_NIX_RUNTIME ${pake-run} \
       --set NO_UPDATE_NOTIFIER 1
     runHook postInstall
   '';
