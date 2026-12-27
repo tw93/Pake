@@ -81,7 +81,7 @@
   document.addEventListener(
     "click",
     (event) => {
-      const anchor = event.target?.closest?.("a[href]");
+      const anchor = findEventAnchor(event, "a[href]");
       if (!anchor || anchor.hasAttribute("download")) return;
       // Named browsing contexts may be part of the page's own frame layout.
       if (anchor.target && !["_blank", "_new", "_self"].includes(anchor.target))

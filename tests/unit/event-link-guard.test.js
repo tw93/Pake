@@ -1892,4 +1892,70 @@ describe("extensionless download filenames and native context menu", () => {
       ],
     ]);
   });
+
+  it("routes target=_blank internal and external links inside open Shadow DOM", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    context.window.location.href = "https://www.bilibili.com/";
+    context.window.location.origin = "https://www.bilibili.com";
+    context.window.location.pathname = "/";
+    context.window.pakeConfig = {
+      url: "https://www.bilibili.com/",
+      new_window: false,
+    };
+    runDomReady(context);
+
+    const shadowHost = {
+      tagName: "DIV",
+      id: "bewly",
+      closest: () => null,
+      matches: () => false,
+    };
+    const internalAnchor = {
+      ...makeAnchor("https://www.bilibili.com/video/BV12PUCzuE8C", "_blank"),
+      matches: (sel) => sel === "a" || sel === "a[href]",
+    };
+    const innerSpan = { tagName: "SPAN", matches: () => false };
+    const internalClick = {
+      target: shadowHost,
+      composedPath: () => [innerSpan, internalAnchor, shadowHost],
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+
+    getClickGuard(context)(internalClick);
+    expect(internalAnchor.target).toBe("_self");
+    expect(internalClick.preventDefault).not.toHaveBeenCalled();
+
+    const externalAnchor = {
+      ...makeAnchor("https://outside.example/article", "_blank"),
+      matches: (sel) => sel === "a" || sel === "a[href]",
+    };
+    const externalClick = {
+      target: shadowHost,
+      composedPath: () => [externalAnchor, shadowHost],
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+
+    getClickGuard(context)(externalClick);
+    expect(externalClick.preventDefault).toHaveBeenCalledOnce();
+    expect(context.invokeCalls).toContainEqual([
+      "plugin:opener|open_url",
+      { url: "https://outside.example/article" },
+    ]);
+
+    const middleClick = {
+      button: 1,
+      target: shadowHost,
+      composedPath: () => [innerSpan, internalAnchor, shadowHost],
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+    context.eventListeners.auxclick[0].handler(middleClick);
+    expect(middleClick.preventDefault).toHaveBeenCalledOnce();
+    expect(context.invokeCalls).toContainEqual([
+      "plugin:opener|open_url",
+      { url: "https://www.bilibili.com/video/BV12PUCzuE8C" },
+    ]);
+  });
 });

@@ -272,6 +272,31 @@ describe("subframe external links", () => {
     frame.listeners.click(event);
     expect(frame.messages).toHaveLength(1);
   });
+
+  it("finds external anchors inside open Shadow DOM via composedPath", () => {
+    const frame = loadFrame();
+    const anchor = {
+      target: "_blank",
+      matches: (sel) => sel === "a[href]",
+      hasAttribute: () => false,
+      getAttribute: () => "https://outside.example/shadow",
+    };
+    const host = { closest: () => null, matches: () => false };
+    const event = {
+      target: host,
+      composedPath: () => [anchor, host],
+      preventDefault: vi.fn(),
+      stopImmediatePropagation: vi.fn(),
+    };
+    frame.listeners.click(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(frame.messages).toEqual([
+      {
+        type: "pake:frame-external-link",
+        url: "https://outside.example/shadow",
+      },
+    ]);
+  });
 });
 
 describe("protocol link fallback", () => {

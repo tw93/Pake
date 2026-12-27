@@ -1035,7 +1035,11 @@ document.addEventListener("DOMContentLoaded", () => {
       observer.observe(anchor, {
         attributeFilter: ["href", "target", "download"],
       });
-      for (let node = anchor.parentElement; node; node = node.parentElement)
+      for (
+        let node = anchor.parentNode || anchor.parentElement;
+        node;
+        node = node.parentNode || node.parentElement || node.host
+      )
         observer.observe(node, { childList: true });
       if (document.head)
         observer.observe(document.head, {
@@ -1048,7 +1052,7 @@ document.addEventListener("DOMContentLoaded", () => {
       "pointerover",
       (event) => {
         if (event.pointerType !== "mouse" || event.buttons) return;
-        const anchor = event.target?.closest?.("a[href]");
+        const anchor = findEventAnchor(event, "a[href]");
         if (!anchor || anchor.contains(event.relatedTarget)) return;
         dismiss();
         pointerY = event.clientY;
@@ -1069,7 +1073,7 @@ document.addEventListener("DOMContentLoaded", () => {
       "pointerout",
       (event) => {
         if (!timer && !hint) return;
-        if (event.target?.closest?.("a[href]")?.contains(event.relatedTarget))
+        if (findEventAnchor(event, "a[href]")?.contains(event.relatedTarget))
           return;
         dismiss();
       },
@@ -1206,16 +1210,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const openMiddleClickedLink = (e) => {
     if (e.button !== 1) return;
-    if (!e.target || typeof e.target.closest !== "function") return;
-    openLinkInBrowser(e, e.target.closest("a"));
+    const anchorElement = findEventAnchor(e, "a");
+    if (!anchorElement) return;
+    openLinkInBrowser(e, anchorElement);
   };
 
   const detectAnchorElementClick = (e) => {
-    // Safety check: ensure e.target exists and is an Element with closest method
-    if (!e.target || typeof e.target.closest !== "function") {
+    const anchorElement = findEventAnchor(e, "a");
+    if (!anchorElement) {
       return;
     }
-    const anchorElement = e.target.closest("a");
 
     if (anchorElement && nativeDownloadAnchors.has(anchorElement)) return;
 

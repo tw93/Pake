@@ -122,11 +122,33 @@ function createInternalUrlMatcher(pattern) {
   };
 }
 
+// Walk the composed event path so links inside an open Shadow DOM (such as
+// Web Components or browser extensions) are found even after DOM event
+// retargeting replaces event.target with the shadow host.
+function findEventAnchor(event, selector = "a") {
+  const path =
+    typeof event?.composedPath === "function" ? event.composedPath() : null;
+  if (Array.isArray(path)) {
+    for (const node of path) {
+      if (
+        node &&
+        typeof node.matches === "function" &&
+        node.matches(selector)
+      ) {
+        return node;
+      }
+    }
+  }
+  return event?.target && typeof event.target.closest === "function"
+    ? event.target.closest(selector)
+    : null;
+}
+
 // Protocol links may represent a web app's compose/contact menu. Let target
 // and document handlers cancel them before falling back to the system app.
 function handleProtocolLinkClick(event, openExternal) {
   if (event.defaultPrevented) return;
-  const anchor = event.target?.closest?.("a[href]");
+  const anchor = findEventAnchor(event, "a[href]");
   if (!anchor || anchor.hasAttribute("download")) return;
   if (anchor.target && !["_blank", "_new", "_self"].includes(anchor.target))
     return;
