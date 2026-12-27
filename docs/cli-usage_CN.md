@@ -34,6 +34,17 @@ echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.bashrc
 source ~/.bashrc
 ```
 
+**Nix（Linux，需启用 flakes）：**
+
+```bash
+nix run github:tw93/Pake -- https://github.com --name GitHub --no-bundle
+
+# 在 NixOS 上启动生成的应用，并提供所需的 TLS、编解码器和 GTK 配置
+nix run github:tw93/Pake#pake-run -- ./github-binary
+```
+
+flake 已包含 Node.js、Rust 和系统库，无需安装下面的前置条件。依赖和构建产物缓存在 `~/.cache/pake`。
+
 **前置条件：**
 
 - Node.js ≥22.12.0

@@ -111,6 +111,36 @@ describe('build workspace', () => {
     }
   });
 
+  it('returns a writable workspace from a read-only installation', async () => {
+    const source = await fixture();
+    const inject = path.join('src-tauri', 'src', 'inject');
+    const readOnly = [
+      path.join(inject, 'custom.js'),
+      inject,
+      path.join('dist', 'cli.js'),
+      'package.json',
+    ];
+    for (const file of readOnly) {
+      const { mode } = await fs.stat(path.join(source, file));
+      await fs.chmod(path.join(source, file), mode & ~0o222);
+    }
+    try {
+      const root = await createBuildWorkspace(source);
+      directories.push(root);
+      for (const file of readOnly) {
+        expect((await fs.stat(path.join(root, file))).mode & 0o200).toBe(0o200);
+      }
+      expect(
+        (await fs.stat(path.join(source, 'package.json'))).mode & 0o200,
+      ).toBe(0);
+    } finally {
+      for (const file of readOnly) {
+        const { mode } = await fs.stat(path.join(source, file));
+        await fs.chmod(path.join(source, file), mode | 0o200);
+      }
+    }
+  });
+
   it('holds shared cache ownership until the previous build releases it', async () => {
     const source = await fixture();
     const target = path.join(source, 'cache');

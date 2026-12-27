@@ -40,6 +40,19 @@ export function throwIfBuildCancelled(): void {
   getBuildCancellationSignal()?.throwIfAborted();
 }
 
+/** Copies keep the source modes, which are read-only for a store such as Nix's. */
+async function makeWritable(directory: string): Promise<void> {
+  await fs.chmod(directory, (await fs.stat(directory)).mode | 0o200);
+  for (const entry of await fs.readdir(directory, { withFileTypes: true })) {
+    const target = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      await makeWritable(target);
+    } else if (entry.isFile()) {
+      await fs.chmod(target, (await fs.stat(target)).mode | 0o200);
+    }
+  }
+}
+
 /** Copy only build inputs; cached or previously generated user content is not a template. */
 export async function createBuildWorkspace(sourceDirectory: string) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'pake-build-'));
@@ -68,6 +81,7 @@ export async function createBuildWorkspace(sourceDirectory: string) {
       path.join(sourceDirectory, 'dist', 'cli.js'),
       path.join(directory, 'dist', 'cli.js'),
     );
+    await makeWritable(directory);
     const modules = path.join(sourceDirectory, 'node_modules');
     if (await hasReadyTauriCli(sourceDirectory)) {
       await fs.symlink(

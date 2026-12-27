@@ -445,6 +445,19 @@ function preventBuildWorkspaceCleanup(reason) {
 function throwIfBuildCancelled() {
     getBuildCancellationSignal()?.throwIfAborted();
 }
+/** Copies keep the source modes, which are read-only for a store such as Nix's. */
+async function makeWritable(directory) {
+    await fsExtra.chmod(directory, (await fsExtra.stat(directory)).mode | 0o200);
+    for (const entry of await fsExtra.readdir(directory, { withFileTypes: true })) {
+        const target = path.join(directory, entry.name);
+        if (entry.isDirectory()) {
+            await makeWritable(target);
+        }
+        else if (entry.isFile()) {
+            await fsExtra.chmod(target, (await fsExtra.stat(target)).mode | 0o200);
+        }
+    }
+}
 /** Copy only build inputs; cached or previously generated user content is not a template. */
 async function createBuildWorkspace(sourceDirectory) {
     const directory = await fsExtra.mkdtemp(path.join(os.tmpdir(), 'pake-build-'));
@@ -467,6 +480,7 @@ async function createBuildWorkspace(sourceDirectory) {
         await fsExtra.ensureDir(path.join(directory, 'dist'));
         // Keep the CLI runnable while local input staging replaces this workspace's dist.
         await fsExtra.copy(path.join(sourceDirectory, 'dist', 'cli.js'), path.join(directory, 'dist', 'cli.js'));
+        await makeWritable(directory);
         const modules = path.join(sourceDirectory, 'node_modules');
         if (await hasReadyTauriCli(sourceDirectory)) {
             await fsExtra.symlink(modules, path.join(directory, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');

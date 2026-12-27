@@ -34,6 +34,17 @@ echo 'export PATH=~/.npm-global/bin:$PATH' >> ~/.bashrc
 source ~/.bashrc
 ```
 
+**Nix (Linux, flakes):**
+
+```bash
+nix run github:tw93/Pake -- https://github.com --name GitHub --no-bundle
+
+# Start the resulting app with the TLS, codec and GTK settings it needs on NixOS
+nix run github:tw93/Pake#pake-run -- ./github-binary
+```
+
+The flake provides Node.js, Rust and the system libraries, so the prerequisites below do not apply. Crates and build output are cached in `~/.cache/pake`.
+
 **Prerequisites:**
 
 - Node.js ≥22.12.0
