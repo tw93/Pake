@@ -2126,13 +2126,6 @@ class BaseBuilder {
     getReportArch() {
         return this.options.multiArch ? 'universal' : process.arch;
     }
-    // Drop a recorded artifact whose file was later removed (e.g. the
-    // temporary .deb consumed by zst repacking), so --json never lists a
-    // path that no longer exists.
-    removeArtifact(artifactPath) {
-        const resolved = path.resolve(artifactPath);
-        this.artifacts = this.artifacts.filter((artifact) => artifact.path !== resolved);
-    }
     async recordArtifact(artifactPath, format) {
         try {
             const stat = await fsExtra.stat(artifactPath);
@@ -2271,10 +2264,10 @@ class BaseBuilder {
             args.push('--features', features.join(','));
         await shellExec({ executable: packageManager, args });
     }
-    async buildAndCopy(url, target, logSuccess = true) {
+    async buildAndCopy(url, target, intermediatePath) {
         await this.prepareBuild(url);
         await this.runBuildCommand(this.getBuildCommand(await detectPackageManager()), target);
-        await this.copyBuildArtifacts(target, logSuccess);
+        await this.copyBuildArtifacts(target, !intermediatePath, intermediatePath);
     }
     async prepareBuild(url) {
         await mergeConfig(url, this.options, structuredClone(tauriConfig));
@@ -2328,7 +2321,7 @@ class BaseBuilder {
             }
         }
     }
-    async copyBuildArtifacts(target, logSuccess = true) {
+    async copyBuildArtifacts(target, logSuccess = true, intermediatePath) {
         const { name = 'pake-app' } = this.options;
         // With --no-bundle there is no installer to copy; surface the raw
         // executable the build produced instead.
@@ -2345,9 +2338,10 @@ class BaseBuilder {
         const fileName = this.getFileName();
         const fileType = this.getFileType(target);
         const appPath = this.getBuildAppPath(npmDirectory, fileName, fileType);
-        const distPath = path.resolve(`${name}.${fileType}`);
+        const distPath = intermediatePath ?? path.resolve(`${name}.${fileType}`);
         await fsExtra.copy(appPath, distPath);
-        await this.recordArtifact(distPath, fileType);
+        if (!intermediatePath)
+            await this.recordArtifact(distPath, fileType);
         // Copy raw binary if requested
         if (this.options.keepBinary) {
             await this.copyRawBinary(npmDirectory, name);
@@ -2824,12 +2818,11 @@ class LinuxBuilder extends BaseBuilder {
             this.currentBuildType = target;
             try {
                 if (target === 'zst') {
-                    if (useTemporaryDebForZst) {
-                        await this.buildAndCopy(url, 'deb', false);
+                    // An older deb in the output directory is not a usable fallback.
+                    if (failed.includes('deb')) {
+                        throw new Error('Cannot build zst because the deb build failed.');
                     }
-                    await this.createArchPackageFromDeb({
-                        removeSourceDeb: useTemporaryDebForZst,
-                    });
+                    await this.createArchPackageFromDeb(url, useTemporaryDebForZst);
                 }
                 else {
                     await this.buildAndCopy(url, target);
@@ -2869,18 +2862,22 @@ class LinuxBuilder extends BaseBuilder {
             }
         }
     }
-    async createArchPackageFromDeb({ removeSourceDeb, }) {
+    async createArchPackageFromDeb(url, temporaryDeb) {
         const { name = 'pake-app' } = this.options;
         const packageName = generateLinuxPackageName(name);
         const version = this.options.appVersion;
         const arch = this.buildArch === 'arm64' ? 'aarch64' : 'x86_64';
-        const debPath = path.resolve(`${name}.deb`);
         const packagePath = path.resolve(`${name}-${version}-1-${arch}.pkg.tar.zst`);
         await this.ensureArchPackagingTools();
         const workDir = await fsExtra.mkdtemp(path.join(os.tmpdir(), 'pake-arch-'));
         const dataDir = path.join(workDir, 'data');
         const controlDir = path.join(workDir, 'control');
         try {
+            const debPath = temporaryDeb
+                ? path.join(workDir, 'input.deb')
+                : path.resolve(`${name}.deb`);
+            if (temporaryDeb)
+                await this.buildAndCopy(url, 'deb', debPath);
             await fsExtra.ensureDir(dataDir);
             await fsExtra.ensureDir(controlDir);
             await shellExec({
@@ -2950,18 +2947,14 @@ post_remove() {
             logger.success('✔ App installer located in', packagePath);
         }
         finally {
-            if (removeSourceDeb) {
-                await fsExtra.remove(debPath);
-                this.removeArtifact(debPath);
-            }
             await fsExtra.remove(workDir);
         }
     }
     // Override buildAndCopy to ensure currentBuildType is synced if called directly, though the loop above handles it most of the time.
-    async buildAndCopy(url, target, logSuccess = true) {
+    async buildAndCopy(url, target, intermediatePath) {
         this.currentBuildType = target;
         if (!this.compiled) {
-            await super.buildAndCopy(url, target, logSuccess);
+            await super.buildAndCopy(url, target, intermediatePath);
             return;
         }
         const packageManager = await detectPackageManager();
@@ -2977,7 +2970,7 @@ post_remove() {
         if (this.buildArch === 'arm64')
             args.push('--target', this.getTauriTarget('arm64', 'linux'));
         await this.runBuildCommand({ executable: packageManager, args }, target);
-        await this.copyBuildArtifacts(target, logSuccess);
+        await this.copyBuildArtifacts(target, !intermediatePath, intermediatePath);
     }
     getBuildCommand(packageManager = 'pnpm') {
         const configPath = path.join('src-tauri', '.pake', 'tauri.conf.json');
