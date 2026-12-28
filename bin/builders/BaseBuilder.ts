@@ -80,16 +80,6 @@ export default abstract class BaseBuilder {
     return this.options.multiArch ? 'universal' : process.arch;
   }
 
-  // Drop a recorded artifact whose file was later removed (e.g. the
-  // temporary .deb consumed by zst repacking), so --json never lists a
-  // path that no longer exists.
-  protected removeArtifact(artifactPath: string): void {
-    const resolved = path.resolve(artifactPath);
-    this.artifacts = this.artifacts.filter(
-      (artifact) => artifact.path !== resolved,
-    );
-  }
-
   protected async recordArtifact(
     artifactPath: string,
     format: string,
@@ -268,13 +258,13 @@ export default abstract class BaseBuilder {
     await shellExec({ executable: packageManager, args });
   }
 
-  async buildAndCopy(url: string, target: string, logSuccess = true) {
+  async buildAndCopy(url: string, target: string, intermediatePath?: string) {
     await this.prepareBuild(url);
     await this.runBuildCommand(
       this.getBuildCommand(await detectPackageManager()),
       target,
     );
-    await this.copyBuildArtifacts(target, logSuccess);
+    await this.copyBuildArtifacts(target, !intermediatePath, intermediatePath);
   }
 
   protected async prepareBuild(url: string) {
@@ -344,7 +334,11 @@ export default abstract class BaseBuilder {
     }
   }
 
-  protected async copyBuildArtifacts(target: string, logSuccess = true) {
+  protected async copyBuildArtifacts(
+    target: string,
+    logSuccess = true,
+    intermediatePath?: string,
+  ) {
     const { name = 'pake-app' } = this.options;
     // With --no-bundle there is no installer to copy; surface the raw
     // executable the build produced instead.
@@ -365,9 +359,9 @@ export default abstract class BaseBuilder {
     const fileName = this.getFileName();
     const fileType = this.getFileType(target);
     const appPath = this.getBuildAppPath(npmDirectory, fileName, fileType);
-    const distPath = path.resolve(`${name}.${fileType}`);
+    const distPath = intermediatePath ?? path.resolve(`${name}.${fileType}`);
     await fsExtra.copy(appPath, distPath);
-    await this.recordArtifact(distPath, fileType);
+    if (!intermediatePath) await this.recordArtifact(distPath, fileType);
 
     // Copy raw binary if requested
     if (this.options.keepBinary) {

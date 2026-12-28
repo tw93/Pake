@@ -7,6 +7,10 @@
 // window there had no title, no buttons and nothing to drag (2026-11-19, on
 // Omarchy). A header bar set before the window first shows makes GTK draw the
 // title bar itself again, as it did before.
+//
+// niri is left to GTK: it answers GTK's request from the user's
+// `prefer-no-csd` setting, so GTK draws its title bar unless the user asked for
+// none. Forcing one here ignored that setting.
 
 use gtk::prelude::*;
 use gtk::HeaderBar;
@@ -22,8 +26,12 @@ fn layout(resizable: bool) -> &'static str {
 
 /// Gives a decorated Wayland window GTK's own title bar, with the window's
 /// title and its minimize, maximize and close buttons. Call it before the
-/// window is first shown; a window that already has a title bar keeps it.
+/// window is first shown; a window that already has a title bar keeps it, and
+/// on niri the compositor's setting decides.
 pub fn install(window: &WebviewWindow) {
+    if crate::in_niri_session() {
+        return;
+    }
     let gtk_window = match window.gtk_window() {
         Ok(gtk_window) => gtk_window,
         Err(error) => {

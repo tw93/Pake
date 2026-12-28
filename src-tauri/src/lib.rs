@@ -281,6 +281,20 @@ fn is_niri_session(niri_socket: Option<&str>, desktop_values: &[Option<&str>]) -
             .any(|value| contains_niri(value))
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn in_niri_session() -> bool {
+    let desktop_values = [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ]
+    .map(|name| std::env::var(name).ok());
+    is_niri_session(
+        std::env::var("NIRI_SOCKET").ok().as_deref(),
+        &desktop_values.each_ref().map(|value| value.as_deref()),
+    )
+}
+
 /// The two WebKit workarounds have different origins and therefore different
 /// scopes, which one gate cannot express.
 ///
