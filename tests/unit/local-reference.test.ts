@@ -29,6 +29,21 @@ it('names a file beside the page that a single-file package leaves out', async (
   expect(await findLocalReference(file)).toBe('css/site.css');
 });
 
+it('finds a URL-encoded asset after removing the query and fragment', async () => {
+  const asset = '主题 #1.css';
+  fs.writeFileSync(path.join(folder, asset), '');
+  const file = page(
+    `<link rel="stylesheet" href="${encodeURIComponent(asset)}?v=2#theme">`,
+  );
+  expect(await findLocalReference(file)).toBe(asset);
+});
+
+it('still finds a file with a literal percent sign', async () => {
+  fs.writeFileSync(path.join(folder, '100%.png'), '');
+  const file = page('<img src="100%.png">');
+  expect(await findLocalReference(file)).toBe('100%.png');
+});
+
 it('says nothing about a page that stands on its own', async () => {
   const file = page(
     '<a href="other.html">x</a><img src="data:image/png;base64,AA"><script src="//cdn.example/a.js"></script><img src="gone.png">',
