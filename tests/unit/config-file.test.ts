@@ -94,6 +94,15 @@ describe('loadConfigFile', () => {
     });
   });
 
+  it('loads a file saved with a byte order mark', async () => {
+    const configPath = await writeConfig(
+      '\uFEFF{"url":"https://weekly.tw93.fun"}',
+      'bom.json',
+    );
+    const loaded = await loadConfigFile(configPath, validKeys);
+    expect(loaded.url).toBe('https://weekly.tw93.fun');
+  });
+
   it('accepts a runtime download directory without resolving the build user home', async () => {
     const configPath = await writeConfig({ downloadDir: '~/Documents/My App' });
     const loaded = await loadConfigFile(configPath, validKeys);

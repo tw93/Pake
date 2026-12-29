@@ -200,7 +200,9 @@ export async function loadConfigFile(
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(await fsExtra.readFile(configPath, 'utf8'));
+    // Windows editors and PowerShell may save UTF-8 with a byte order mark.
+    const content = await fsExtra.readFile(configPath, 'utf8');
+    parsed = JSON.parse(content.replace(/^\uFEFF/, ''));
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new PakeError(`Config file is not valid JSON: ${detail}`, {
