@@ -275,8 +275,15 @@ export async function findLocalReference(
   );
   for (const [, reference] of references) {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference)) continue;
-    const file = reference.replace(/[?#].*$/, '');
+    let file = reference.replace(/[?#].*$/, '');
     if (!file) continue;
+    // Strip the query and fragment first: an encoded # belongs to the filename.
+    try {
+      file = decodeURIComponent(file);
+    } catch (error) {
+      // A literal % (e.g. 100%.png) is valid on disk. Keep the original path.
+      if (!(error instanceof URIError)) throw error;
+    }
     if (await fsExtra.pathExists(path.join(path.dirname(htmlPath), file))) {
       return file;
     }
