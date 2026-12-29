@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { setTimeout as setTimeout$1 } from 'timers/promises';
 import fs$1 from 'fs/promises';
 import { InvalidArgumentError, program as program$1, Option } from 'commander';
+import { domainToASCII } from 'node:url';
 import * as psl from 'psl';
 import { dir } from 'tmp-promise';
 import { fileTypeFromBuffer } from 'file-type';
@@ -995,6 +996,13 @@ function safeDomainsToRegex(domains) {
         .split(',')
         .map((domain) => domain.trim().toLowerCase())
         .filter(Boolean)
+        .map((domain) => {
+        // Match the ASCII host in URL.href. domainToASCII would discard a path.
+        if (/\P{ASCII}/u.test(domain) && !/[\\/?#]/.test(domain)) {
+            return domainToASCII(domain) || domain;
+        }
+        return domain;
+    })
         .map((domain) => domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
     return escaped.length
         ? `^https?:\\/\\/(?:[^/?#@]+\\.)*(?:${escaped.join('|')})(?::\\d+)?(?:[/?#]|$)`
