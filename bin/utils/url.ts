@@ -1,3 +1,4 @@
+import { domainToASCII } from 'node:url';
 import * as psl from 'psl';
 
 // Extracts the domain from a given URL.
@@ -59,6 +60,13 @@ export function safeDomainsToRegex(domains: string): string {
     .split(',')
     .map((domain) => domain.trim().toLowerCase())
     .filter(Boolean)
+    .map((domain) => {
+      // Match the ASCII host in URL.href. domainToASCII would discard a path.
+      if (/\P{ASCII}/u.test(domain) && !/[\\/?#]/.test(domain)) {
+        return domainToASCII(domain) || domain;
+      }
+      return domain;
+    })
     .map((domain) => domain.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   return escaped.length
     ? `^https?:\\/\\/(?:[^/?#@]+\\.)*(?:${escaped.join('|')})(?::\\d+)?(?:[/?#]|$)`

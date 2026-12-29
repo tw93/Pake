@@ -41,6 +41,24 @@ describe('safeDomainsToRegex', () => {
     expect(pattern.test('https://example.com/dashboard')).toBe(false);
   });
 
+  it('matches internationalized domains as serialized by the browser', () => {
+    const pattern = new RegExp(safeDomainsToRegex('例子.中国, bücher.de'));
+
+    expect(pattern.test(new URL('https://例子.中国/').href)).toBe(true);
+    expect(pattern.test(new URL('https://shop.bücher.de:8443/').href)).toBe(
+      true,
+    );
+    expect(pattern.test(new URL('https://bücher.de.example/').href)).toBe(
+      false,
+    );
+  });
+
+  it('does not turn a path into a domain rule', () => {
+    const pattern = new RegExp(safeDomainsToRegex('bücher.de/catalog'));
+
+    expect(pattern.test(new URL('https://bücher.de/').href)).toBe(false);
+  });
+
   it('does not match domains embedded in unrelated hosts or URL text', () => {
     const pattern = new RegExp(safeDomainsToRegex('slack.com,okta.com'));
 
