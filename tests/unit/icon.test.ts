@@ -13,6 +13,7 @@ vi.mock('execa', () => ({
 }));
 
 import { downloadIcon, generateMacOSIcns, handleIcon } from '@/options/icon';
+import { buildIcoFromPngBuffers } from '@/utils/ico';
 import { getIconSourcePriority } from '@/utils/icon-source';
 import { beginBuildCancellation } from '@/utils/build-workspace';
 import { DEFAULT_PAKE_OPTIONS } from '@/defaults';
@@ -172,6 +173,67 @@ afterEach(() => {
 });
 
 describe('generateMacOSIcns', () => {
+  async function macIconModule() {
+    vi.resetModules();
+    vi.doMock('@/utils/platform', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@/utils/platform')>()),
+      IS_MAC: true,
+      IS_LINUX: false,
+      IS_WIN: false,
+    }));
+    return import('@/options/icon');
+  }
+
+  afterEach(() => {
+    vi.doUnmock('@/utils/platform');
+    vi.resetModules();
+    execaMock.mockReset();
+  });
+
+  it('warns if rounding clips all visible ICO pixels on macOS', async () => {
+    const pixels = Buffer.alloc(64 * 64 * 4);
+    pixels[3] = 255;
+    const png = await sharp(pixels, {
+      raw: { width: 64, height: 64, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-corner-'));
+    generatedIconDirs.push(dir);
+    const ico = path.join(dir, 'corner.ico');
+    fs.writeFileSync(ico, buildIcoFromPngBuffers([{ size: 64, png }]));
+    const { processIcon } = await macIconModule();
+    const { default: logger } = await import('@/options/logger');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+    expect(await processIcon(ico, 'Mac App')).toBe(ico);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('ICO frame is fully transparent'),
+    );
+    expect(execaMock).not.toHaveBeenCalled();
+  });
+
+  it('uses the decoded ICO for the macOS app icon', async () => {
+    const ico = path.resolve('src-tauri/png/icon_256.ico');
+    const { processIcon } = await macIconModule();
+    execaMock.mockImplementationOnce(
+      async (_command: string, args: string[]) => {
+        generatedIconDirs.push(path.dirname(path.dirname(args[2])));
+        expect(await fsExtra.readdir(args[2])).toHaveLength(10);
+        const icon = sharp(path.join(args[2], 'icon_512x512@2x.png'));
+        const { width, height } = await icon.metadata();
+        expect([width, height]).toEqual([1024, 1024]);
+        expect((await icon.stats()).isOpaque).toBe(false);
+        await fsExtra.writeFile(args[4], 'iconutil fixture');
+      },
+    );
+    const result = await processIcon(ico, 'Mac App');
+    expect(result && path.basename(result)).toBe('mac_app.icns');
+    expect(execaMock).toHaveBeenCalledWith(
+      '/usr/bin/iconutil',
+      expect.any(Array),
+    );
+  });
+
   it('builds a complete iconset before calling the system converter', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-icns-'));
     generatedIconDirs.push(tempDir);
