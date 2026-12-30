@@ -24,6 +24,8 @@ import {
   ensureMultiResolutionIco,
   writeIcoWithPreferredSize,
   buildIcoFromPngBuffers,
+  readIcoAsPng,
+  assertVisibleIco,
   WIN_STANDARD_ICO_SIZES,
 } from '@/utils/ico';
 import {
@@ -184,7 +186,9 @@ async function preprocessIcon(inputPath: string): Promise<string> {
 /**
  * Applies macOS squircle mask to icon
  */
-async function applyMacOSMask(inputPath: string): Promise<string> {
+async function applyMacOSMask(
+  inputPath: string | Buffer,
+): Promise<string | Buffer> {
   try {
     const sharp = await loadSharp();
     const { path: tempDir } = await dir();
@@ -237,7 +241,7 @@ async function applyMacOSMask(inputPath: string): Promise<string> {
 }
 
 export async function generateMacOSIcns(
-  inputPath: string,
+  inputPath: string | Buffer,
   outputDir: string,
   iconName: string,
 ): Promise<string> {
@@ -317,6 +321,12 @@ async function convertIconFormat(
       return icoPath;
     }
 
+    const processedInput =
+      processedInputPath === inputPath &&
+      path.extname(inputPath).toLowerCase() === '.ico'
+        ? ((await readIcoAsPng(inputPath)) ?? inputPath)
+        : processedInputPath;
+
     if (IS_LINUX) {
       const sharp = await loadSharp();
       const outputPath = path.join(
@@ -325,7 +335,7 @@ async function convertIconFormat(
       );
 
       // Ensure we convert to proper PNG format with correct size
-      await sharp(processedInputPath)
+      await sharp(processedInput)
         .resize(PLATFORM_CONFIG.linux.size, PLATFORM_CONFIG.linux.size, {
           fit: 'contain',
           background: ICON_CONFIG.transparentBackground,
@@ -334,11 +344,14 @@ async function convertIconFormat(
         .png()
         .toFile(outputPath);
 
+      if (Buffer.isBuffer(processedInput)) await assertVisibleIco(outputPath);
       return outputPath;
     }
 
     // macOS
-    const macIconPath = await applyMacOSMask(processedInputPath);
+    const macIconPath = await applyMacOSMask(processedInput);
+    // The rounded mask can clip the last visible pixels of a sparse ICO.
+    if (Buffer.isBuffer(processedInput)) await assertVisibleIco(macIconPath);
     const outputPath = await generateMacOSIcns(
       macIconPath,
       platformOutputDir,
