@@ -164,6 +164,143 @@ function frameLooksLikePng(entry: IcoEntry): boolean {
   );
 }
 
+function frameDepth(entry: IcoEntry): number {
+  // Some encoders leave the directory depth unset. Read it from the frame.
+  const { data, bitCount } = entry;
+  if (bitCount) return bitCount;
+  if (frameLooksLikePng(entry) && data.length >= 26) {
+    // PNG IHDR stores bits per sample and color type, not bits per pixel.
+    const channels = [1, 0, 3, 1, 2, 0, 4][data[25]] ?? 0;
+    return data[24] * channels;
+  }
+  return data.length >= 40 && data.readUInt32LE(0) === 40
+    ? data.readUInt16LE(14)
+    : 0;
+}
+
+function largestFrame(entries: IcoEntry[]): IcoEntry {
+  return entries.reduce((largest, entry) => {
+    const size = Math.max(entry.width, entry.height);
+    const largestSize = Math.max(largest.width, largest.height);
+    return size > largestSize ||
+      (size === largestSize && frameDepth(entry) > frameDepth(largest))
+      ? entry
+      : largest;
+  });
+}
+
+async function dibFrameToPng({
+  data,
+  width,
+  height,
+}: IcoEntry): Promise<Buffer> {
+  if (
+    data.length < 40 ||
+    data.readUInt32LE(0) !== 40 ||
+    data.readInt32LE(4) !== width ||
+    data.readInt32LE(8) !== height * 2 ||
+    data.readUInt16LE(12) !== 1 ||
+    data.readUInt32LE(16) !== 0
+  ) {
+    throw new Error('Invalid or unsupported ICO bitmap header.');
+  }
+
+  const depth = data.readUInt16LE(14);
+  if (![1, 4, 8, 24, 32].includes(depth)) {
+    throw new Error('Unsupported ICO bitmap depth.');
+  }
+  const indexed = depth <= 8;
+  const colorsUsed = data.readUInt32LE(32);
+  const paletteSize = indexed ? colorsUsed || 2 ** depth : 0;
+  if (indexed ? paletteSize > 2 ** depth : colorsUsed !== 0) {
+    throw new Error('Invalid or unsupported ICO bitmap palette.');
+  }
+  const stride = Math.ceil((width * depth) / 32) * 4;
+  const maskStride = Math.ceil(width / 32) * 4;
+  const pixelStart = 40 + paletteSize * 4;
+  const maskStart = pixelStart + stride * height;
+  const hasMask = data.length >= maskStart + maskStride * height;
+  if (!hasMask && (depth !== 32 || data.length !== maskStart)) {
+    throw new Error('Truncated ICO bitmap.');
+  }
+
+  // Legacy 32-bit frames store zero alpha and use the AND mask instead.
+  const hasAlpha =
+    depth === 32 &&
+    data
+      .subarray(pixelStart, maskStart)
+      .some((value, i) => i % 4 === 3 && value !== 0);
+  if (!hasMask && !hasAlpha) {
+    throw new Error('ICO bitmap is missing transparency data.');
+  }
+
+  const rgba = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    const row = height - 1 - y;
+    for (let x = 0; x < width; x++) {
+      const bit = x * depth;
+      const pixel = pixelStart + row * stride + (bit >> 3);
+      const mask = data[maskStart + row * maskStride + (x >> 3)];
+      const dest = (y * width + x) * 4;
+      let color = pixel;
+      if (indexed) {
+        const index =
+          (data[pixel] >> (8 - depth - (bit % 8))) & (2 ** depth - 1);
+        if (index >= paletteSize)
+          throw new Error('Invalid ICO bitmap palette index.');
+        color = 40 + index * 4;
+      }
+      rgba[dest] = data[color + 2];
+      rgba[dest + 1] = data[color + 1];
+      rgba[dest + 2] = data[color];
+      rgba[dest + 3] = hasAlpha
+        ? data[pixel + 3]
+        : mask & (0x80 >> (x % 8))
+          ? 0
+          : 255;
+    }
+  }
+  const sharp = await loadSharp();
+  return sharp(rgba, { raw: { width, height, channels: 4 } })
+    .png()
+    .toBuffer();
+}
+
+export async function assertVisibleIco(input: Buffer | string): Promise<void> {
+  const sharp = await loadSharp();
+  const alpha = await sharp(input)
+    .ensureAlpha()
+    .extractChannel('alpha')
+    .raw()
+    .toBuffer();
+  // Alpha 0–3 changes an 8-bit channel by at most three levels, even
+  // at full contrast. Check the peak so thin strokes still count.
+  if (!alpha.some((value) => value >= 4)) {
+    throw new Error('ICO frame is fully transparent or nearly invisible.');
+  }
+}
+
+export async function readIcoAsPng(inputPath: string): Promise<Buffer | null> {
+  const buffer = await fsExtra.readFile(inputPath);
+  if (buffer.length < 4 || buffer.readUInt32LE(0) !== 0x00010000) {
+    return null;
+  }
+
+  const entries = parseIcoBuffer(buffer);
+  const entry = largestFrame(entries);
+  if (
+    entry.imageOffset <
+    ICO_HEADER_SIZE + entries.length * ICO_DIR_ENTRY_SIZE
+  ) {
+    throw new Error('Invalid ICO: frame overlaps the directory.');
+  }
+  const png = frameLooksLikePng(entry)
+    ? entry.data
+    : await dibFrameToPng(entry);
+  await assertVisibleIco(png);
+  return png;
+}
+
 async function decodeFrameToPng(entry: IcoEntry): Promise<Buffer | null> {
   if (frameLooksLikePng(entry)) {
     return Buffer.from(entry.data);
