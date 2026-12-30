@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_PAKE_OPTIONS } from '../../bin/defaults';
 import { mergeIcons, resolveSystemTrayIconPath } from '../../bin/helpers/merge';
-import type { PakeAppOptions, PakeTauriConfig } from '../../bin/types';
+import type {
+  PakeAppOptions,
+  PakeTauriConfig,
+  SupportedPlatform,
+} from '../../bin/types';
 import { npmDirectory, setBuildDirectory } from '../../bin/utils/dir';
 import logger from '../../bin/options/logger';
 
@@ -116,7 +120,7 @@ describe('resolveSystemTrayIconPath', () => {
   });
 });
 
-describe('macOS CLI tray resources', () => {
+describe('CLI tray resources', () => {
   const originalDirectory = npmDirectory;
 
   afterEach(async () => {
@@ -125,7 +129,11 @@ describe('macOS CLI tray resources', () => {
     await Promise.all(tempDirs.splice(0).map((dir) => fsExtra.remove(dir)));
   });
 
-  async function fixture(showSystemTray: boolean, fileName = '') {
+  async function fixture(
+    showSystemTray: boolean,
+    fileName = '',
+    platform: SupportedPlatform = 'darwin',
+  ) {
     const dir = await makeTempDir();
     setBuildDirectory(dir);
     vi.spyOn(logger, 'warn').mockImplementation(() => {});
@@ -147,7 +155,7 @@ describe('macOS CLI tray resources', () => {
       source,
       config,
       tauriDir: path.join(dir, 'src-tauri'),
-      merge: () => mergeIcons(options, 'Probe', config, 'darwin', 'probe'),
+      merge: () => mergeIcons(options, 'Probe', config, platform, 'probe'),
     };
   }
 
@@ -167,6 +175,42 @@ describe('macOS CLI tray resources', () => {
       await fsExtra.readJSON(path.join(tauriDir, '.pake/tray-icon.json')),
     ).toEqual({ source, resource });
   });
+
+  it('registers the staged custom tray icon as a Windows bundle resource', async () => {
+    const { source, config, tauriDir, merge } = await fixture(
+      true,
+      'Tray.PNG',
+      'win32',
+    );
+    await fsExtra.writeFile(source, 'staged bytes');
+    await merge();
+
+    const resource = 'png/probe.png';
+    expect(config.bundle.resources).toEqual(['existing.txt', resource]);
+    expect(config.pake.system_tray_path).toBe(resource);
+    expect(await fsExtra.readFile(path.join(tauriDir, resource), 'utf8')).toBe(
+      'staged bytes',
+    );
+  });
+
+  it.each([
+    ['the tray is disabled', false, 'tray.png'],
+    ['no custom icon is given', true, ''],
+    ['the custom icon is not usable', true, 'tray.jpg'],
+  ])(
+    'adds no Windows tray resource when %s',
+    async (_reason, showSystemTray, fileName) => {
+      const { source, config, merge } = await fixture(
+        showSystemTray,
+        fileName,
+        'win32',
+      );
+      if (source) await fsExtra.writeFile(source, 'staged bytes');
+      await merge();
+
+      expect(config.bundle.resources).toEqual(['existing.txt']);
+    },
+  );
 
   it('stages a custom icon for validation without bundling it when disabled', async () => {
     const { source, config, tauriDir, merge } = await fixture(

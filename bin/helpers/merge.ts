@@ -572,11 +572,22 @@ export async function mergeIcons(
   if (platform === 'darwin') {
     await mergeMacOSTrayIcon(options, tauriConf);
   } else {
-    tauriConf.pake.system_tray_path = await resolveSystemTrayIconPath(
+    const defaultTrayIconPath = tauriConf.bundle.icon![0];
+    const trayIconPath = await resolveSystemTrayIconPath(
       options.systemTrayIcon,
-      tauriConf.bundle.icon![0],
+      defaultTrayIconPath,
       safeAppName,
     );
+    tauriConf.pake.system_tray_path = trayIconPath;
+    // The MSI shortcuts start the app in its install folder, where it opens
+    // this relative path, so a custom icon has to be installed there too.
+    if (
+      platform === 'win32' &&
+      options.showSystemTray &&
+      trayIconPath !== defaultTrayIconPath
+    ) {
+      (tauriConf.bundle.resources ??= []).push(trayIconPath);
+    }
   }
   delete tauriConf.app.trayIcon;
 }
