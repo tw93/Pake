@@ -1,3 +1,4 @@
+import { isIPv4 } from 'node:net';
 import { domainToASCII } from 'node:url';
 import * as psl from 'psl';
 
@@ -5,6 +6,8 @@ import * as psl from 'psl';
 export function getDomain(inputUrl: string): string | null {
   try {
     const url = new URL(inputUrl);
+    // PSL reads 192.168.1.10 as the domain "1.10", which named the app "1".
+    if (isIPv4(url.hostname)) return null;
     // Use PSL to parse domain names.
     const parsed = psl.parse(url.hostname);
 

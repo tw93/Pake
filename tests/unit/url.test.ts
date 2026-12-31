@@ -33,6 +33,19 @@ describe('getDomain', () => {
   it('returns null for a single-label host such as localhost', () => {
     expect(getDomain('https://localhost')).toBeNull();
   });
+
+  it.each([
+    'http://192.168.1.10:3000',
+    'http://127.0.0.1/admin',
+    'https://10.0.0.5',
+    'http://[::1]:8080',
+  ])('returns null for an IP address: %s', (input) => {
+    expect(getDomain(input)).toBeNull();
+  });
+
+  it('keeps a domain name made of digits', () => {
+    expect(getDomain('https://www.163.com')).toBe('163');
+  });
 });
 
 describe('appendProtocol', () => {

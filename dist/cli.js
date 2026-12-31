@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { setTimeout as setTimeout$1 } from 'timers/promises';
 import fs$1 from 'fs/promises';
 import { InvalidArgumentError, program as program$1, Option } from 'commander';
+import { isIPv4 } from 'node:net';
 import { domainToASCII } from 'node:url';
 import * as psl from 'psl';
 import { dir } from 'tmp-promise';
@@ -947,6 +948,9 @@ function resolveLinuxBundleTargets(targets) {
 function getDomain(inputUrl) {
     try {
         const url = new URL(inputUrl);
+        // PSL reads 192.168.1.10 as the domain "1.10", which named the app "1".
+        if (isIPv4(url.hostname))
+            return null;
         // Use PSL to parse domain names.
         const parsed = psl.parse(url.hostname);
         // If domain is available, split it and return the SLD.
