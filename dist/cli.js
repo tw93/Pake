@@ -3885,9 +3885,16 @@ async function handleIcon(options, url) {
     return await getDefaultIcon();
 }
 /**
- * Generates icon service URLs for a domain
+ * Generates icon service URLs for a site
  */
-function generateIconServiceUrls(domain) {
+function generateIconServiceUrls(url) {
+    const { hostname: domain, origin } = new URL(url);
+    // Keep the scheme and port: http://192.168.1.10:8096 serves no https on 443.
+    const siteIconUrl = `${origin}/favicon.ico`;
+    // Public services cannot see a private host, and favicon.is answers for one
+    // with a gray placeholder, which would hide the site's own icon.
+    if (isLikelyLocalHostname(domain))
+        return [siteIconUrl];
     const logoDevUrls = [...API_KEYS.logoDev]
         .sort(() => Math.random() - 0.5)
         .map((token) => `https://img.logo.dev/${domain}?token=${token}&format=png&size=256`);
@@ -3899,7 +3906,7 @@ function generateIconServiceUrls(domain) {
         ...brandfetchUrls,
         `https://www.google.com/s2/favicons?domain=${domain}&sz=256`,
         `https://favicon.is/${domain}`,
-        `https://${domain}/favicon.ico`,
+        siteIconUrl,
         `https://www.${domain}/favicon.ico`,
     ];
 }
@@ -3948,10 +3955,10 @@ async function detectDownloadedIconExtension(response, arrayBuffer, iconUrl) {
     }
     return null;
 }
-async function tryResolveIconSource(source, domain, appName, downloadTimeout) {
+async function tryResolveIconSource(source, url, appName, downloadTimeout) {
     const iconUrls = source === 'dashboard'
         ? generateDashboardIconUrls(appName)
-        : generateIconServiceUrls(domain);
+        : generateIconServiceUrls(url);
     const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
     const convert = async (download, iconUrl) => {
         try {
@@ -4015,7 +4022,7 @@ async function tryGetFavicon(url, appName) {
             : ICON_CONFIG.downloadTimeout.default;
         const sourcePriority = getIconSourcePriority(url, appName);
         for (const source of sourcePriority) {
-            const resolvedIconPath = await tryResolveIconSource(source, domain, appName, downloadTimeout);
+            const resolvedIconPath = await tryResolveIconSource(source, url, appName, downloadTimeout);
             if (!resolvedIconPath) {
                 continue;
             }

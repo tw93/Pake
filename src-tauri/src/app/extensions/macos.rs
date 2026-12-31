@@ -10,15 +10,17 @@ use block2::RcBlock;
 use objc2::rc::{Allocated, Retained, Weak};
 use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{class, define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::NSImage;
 use objc2_foundation::{
     NSArray, NSDate, NSError, NSPoint, NSRect, NSSet, NSSize, NSString, NSURL, NSUUID,
 };
 use objc2_web_kit::{
-    WKWebExtension, WKWebExtensionContext, WKWebExtensionContextPermissionStatus,
-    WKWebExtensionController, WKWebExtensionControllerConfiguration,
-    WKWebExtensionControllerDelegate, WKWebExtensionMatchPattern, WKWebExtensionPermission,
-    WKWebExtensionTab, WKWebExtensionTabConfiguration, WKWebExtensionWindow,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKSnapshotConfiguration, WKWebExtension, WKWebExtensionContext,
+    WKWebExtensionContextPermissionStatus, WKWebExtensionController,
+    WKWebExtensionControllerConfiguration, WKWebExtensionControllerDelegate,
+    WKWebExtensionMatchPattern, WKWebExtensionPermission, WKWebExtensionTab,
+    WKWebExtensionTabConfiguration, WKWebExtensionWindow, WKWebViewConfiguration,
+    WKWebsiteDataStore,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -139,6 +141,41 @@ define_class!(
                     bounds.size
                 })
                 .unwrap_or(NSSize::new(0.0, 0.0))
+        }
+
+        // Backs `browser.tabs.captureVisibleTab()` so screenshot and clipper
+        // extensions (such as Eagle or SingleFile) can capture the active page.
+        // WebKit passes a `WKSnapshotConfiguration` whose rect can be (0,0,0,0)
+        // rather than `CGRectNull`; passing that straight to `WKWebView` yields
+        // a 0x0 image (`"data:,"`), so fall back to the webview's visible bounds
+        // whenever the requested rect has no positive area.
+        #[unsafe(method(takeSnapshotUsingConfiguration:forWebExtensionContext:completionHandler:))]
+        fn take_snapshot(
+            &self,
+            configuration: &WKSnapshotConfiguration,
+            _context: &WKWebExtensionContext,
+            handler: &block2::DynBlock<dyn Fn(*mut NSImage, *mut NSError)>,
+        ) {
+            let Some(webview) = self.ivars().webview.load() else {
+                handler.call((std::ptr::null_mut(), std::ptr::null_mut()));
+                return;
+            };
+            unsafe {
+                let rect: NSRect = msg_send![configuration, rect];
+                let empty = !rect.size.width.is_finite()
+                    || !rect.size.height.is_finite()
+                    || rect.size.width <= 0.0
+                    || rect.size.height <= 0.0;
+                if empty {
+                    let bounds: NSRect = msg_send![&*webview, bounds];
+                    let _: () = msg_send![configuration, setRect: bounds];
+                }
+                let _: () = msg_send![
+                    &*webview,
+                    takeSnapshotWithConfiguration: configuration,
+                    completionHandler: handler
+                ];
+            }
         }
     }
 );
@@ -782,18 +819,39 @@ pub fn supported() -> bool {
 
 /// Shows the settings page of the extension in folder `id` in a window of its
 /// own: the popup a browser would hang from its toolbar, or its options page.
+/// An extension whose action has no popup invokes `performActionForTab:` so
+/// `browser.action.onClicked` listeners still fire from the Extensions menu.
 pub fn open_page(id: &str) {
     settings::wake_poller();
-    let page = HOST.with_borrow(|host| {
+    let entry = HOST.with_borrow(|host| {
         host.as_ref()?
             .listed
             .iter()
             .find(|extension| extension.id == id)
-            .and_then(|extension| extension.page.clone())
+            .map(|extension| (extension.page.clone(), extension.has_action))
     });
-    if let Some(page) = page {
-        show_page(id, Some(&page));
+    match entry {
+        Some((Some(page), _)) => show_page(id, Some(&page)),
+        Some((None, true)) => perform_action(id),
+        _ => {}
     }
+}
+
+fn perform_action(id: &str) {
+    HOST.with_borrow(|host| {
+        let Some(host) = host.as_ref() else {
+            return;
+        };
+        let Some(context) = host.contexts.get(id) else {
+            eprintln!("[Pake] The extension {id} is not loaded");
+            return;
+        };
+        let active = host.window.active();
+        let tab = active.as_deref().map(ProtocolObject::from_ref);
+        unsafe {
+            context.performActionForTab(tab);
+        }
+    });
 }
 
 /// `page` is relative to the extension, or `None` for its options page.
@@ -820,6 +878,13 @@ fn show_page(id: &str, page: Option<&str>) {
             eprintln!("[Pake] The extension {id} is not loaded");
             return;
         };
+        // Record a user gesture on the active tab so `activeTab` is granted
+        // before the popup or options page queries or captures the page.
+        if let Some(tab) = host.window.active() {
+            unsafe {
+                context.userGesturePerformedInTab(ProtocolObject::from_ref(&*tab));
+            }
+        }
         let title = host
             .listed
             .iter()

@@ -12,6 +12,7 @@ import { IS_LINUX, IS_WIN } from '@/utils/platform';
 import {
   generateDashboardIconSlugs,
   getIconSourcePriority,
+  isLikelyLocalHostname,
   type IconSource,
 } from '@/utils/icon-source';
 import { generateLinuxPackageName, getSafeAppName } from '@/utils/name';
@@ -530,9 +531,17 @@ export async function handleIcon(
 }
 
 /**
- * Generates icon service URLs for a domain
+ * Generates icon service URLs for a site
  */
-function generateIconServiceUrls(domain: string): string[] {
+function generateIconServiceUrls(url: string): string[] {
+  const { hostname: domain, origin } = new URL(url);
+  // Keep the scheme and port: http://192.168.1.10:8096 serves no https on 443.
+  const siteIconUrl = `${origin}/favicon.ico`;
+
+  // Public services cannot see a private host, and favicon.is answers for one
+  // with a gray placeholder, which would hide the site's own icon.
+  if (isLikelyLocalHostname(domain)) return [siteIconUrl];
+
   const logoDevUrls = [...API_KEYS.logoDev]
     .sort(() => Math.random() - 0.5)
     .map(
@@ -549,7 +558,7 @@ function generateIconServiceUrls(domain: string): string[] {
     ...brandfetchUrls,
     `https://www.google.com/s2/favicons?domain=${domain}&sz=256`,
     `https://favicon.is/${domain}`,
-    `https://${domain}/favicon.ico`,
+    siteIconUrl,
     `https://www.${domain}/favicon.ico`,
   ];
 }
@@ -621,14 +630,14 @@ async function detectDownloadedIconExtension(
 
 async function tryResolveIconSource(
   source: IconSource,
-  domain: string,
+  url: string,
   appName: string,
   downloadTimeout: number,
 ): Promise<string | null> {
   const iconUrls =
     source === 'dashboard'
       ? generateDashboardIconUrls(appName)
-      : generateIconServiceUrls(domain);
+      : generateIconServiceUrls(url);
 
   const label = source === 'dashboard' ? 'Dashboard icon' : 'Icon service';
   const convert = async (
@@ -712,7 +721,7 @@ async function tryGetFavicon(
     for (const source of sourcePriority) {
       const resolvedIconPath = await tryResolveIconSource(
         source,
-        domain,
+        url,
         appName,
         downloadTimeout,
       );

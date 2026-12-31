@@ -114,6 +114,44 @@
         }
       `,
       },
+      {
+        hosts: ["x.com", "twitter.com"],
+        // macOS WKWebView desyncs sticky timeline headers when X combines
+        // subpixel `top: -0.5px` with per-frame `backdrop-filter` blur (#1500).
+        macContent: `
+        [data-testid="primaryColumn"] > div > div:first-child,
+        main header[data-page-header] {
+          top: 0 !important;
+          transform: translate3d(0, 0, 0);
+          backface-visibility: hidden;
+          -webkit-backface-visibility: hidden;
+          will-change: transform;
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+        }
+
+        [data-testid="primaryColumn"] > div > div:first-child [style*="backdrop-filter"],
+        main header[data-page-header] [style*="backdrop-filter"] {
+          backdrop-filter: none !important;
+          -webkit-backdrop-filter: none !important;
+        }
+
+        body[style*="rgb(255, 255, 255)"] [data-testid="primaryColumn"] > div > div:first-child,
+        body[style*="rgb(255, 255, 255)"] main header[data-page-header] {
+          background-color: rgb(255, 255, 255) !important;
+        }
+
+        body[style*="rgb(21, 32, 43)"] [data-testid="primaryColumn"] > div > div:first-child,
+        body[style*="rgb(21, 32, 43)"] main header[data-page-header] {
+          background-color: rgb(21, 32, 43) !important;
+        }
+
+        body[style*="rgb(0, 0, 0)"] [data-testid="primaryColumn"] > div > div:first-child,
+        body[style*="rgb(0, 0, 0)"] main header[data-page-header] {
+          background-color: rgb(0, 0, 0) !important;
+        }
+      `,
+      },
     ];
 
     const hostname = window.location.hostname;
@@ -138,13 +176,16 @@
       }
     };
 
+    const isMac = /Mac/i.test(navigator.userAgent);
     injectStyle(
-      globalContentCSS + (siteStylesOn ? siteCSS("content") : ""),
+      globalContentCSS +
+        (siteStylesOn
+          ? siteCSS("content") + (isMac ? siteCSS("macContent") : "")
+          : ""),
       "pake-content-style",
     );
 
     // Top spacing adapts to head-hiding scenarios
-    const isMac = /Mac/i.test(navigator.userAgent);
     if (hasImmersiveHeader(window["pakeConfig"])) {
       const topPaddingCSS = isMac
         ? siteCSS("immersive") + dragBarCSS

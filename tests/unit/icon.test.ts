@@ -148,6 +148,42 @@ it('starts the next favicon source while a slow one is still waiting', async () 
   }
 });
 
+async function requestedIconUrls(url: string): Promise<string[]> {
+  const fetchMock = vi.fn(async (_url: string) => {
+    return new Response('', { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  await handleIcon(
+    {
+      ...DEFAULT_PAKE_OPTIONS,
+      name: 'OriginProbe',
+      identifier: 'com.pake.originprobe',
+    },
+    url,
+  );
+  return fetchMock.mock.calls.map(([iconUrl]) => iconUrl);
+}
+
+it('asks a private host for its own favicon instead of public services', async () => {
+  const dashboardIcon =
+    'https://cdn.jsdelivr.net/gh/walkxcode/dashboard-icons/png/originprobe.png';
+  expect(await requestedIconUrls('http://192.168.1.10:8096/web/')).toEqual([
+    dashboardIcon,
+    'http://192.168.1.10:8096/favicon.ico',
+  ]);
+  expect(await requestedIconUrls('http://localhost:3000')).toEqual([
+    dashboardIcon,
+    'http://localhost:3000/favicon.ico',
+  ]);
+});
+
+it('keeps the port when it asks a public site for its favicon', async () => {
+  const urls = await requestedIconUrls('https://example.com:8443/app');
+  expect(urls).toContain('https://example.com:8443/favicon.ico');
+  expect(urls).not.toContain('https://example.com/favicon.ico');
+  expect(urls.some((url) => url.startsWith('https://favicon.is/'))).toBe(true);
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
