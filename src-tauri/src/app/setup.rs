@@ -1140,12 +1140,19 @@ mod tests {
             for y in 0..(size / 2) {
                 for x in (size / 2)..size {
                     let i = ((y * size + x) as usize) * 4;
-                    if badged[i] >= 245 && badged[i + 1] <= 70 && badged[i + 2] <= 60 && badged[i + 3] == 255 {
+                    if badged[i] >= 245
+                        && badged[i + 1] <= 70
+                        && badged[i + 2] <= 60
+                        && badged[i + 3] == 255
+                    {
                         red_pixels += 1;
                     }
                 }
             }
-            assert!(red_pixels >= 9, "expected crisp red dot at {size}x{size}, got {red_pixels}");
+            assert!(
+                red_pixels >= 9,
+                "expected crisp red dot at {size}x{size}, got {red_pixels}"
+            );
         }
 
         // Degenerate dimensions never panic.

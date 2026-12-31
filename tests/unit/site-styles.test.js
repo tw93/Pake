@@ -132,7 +132,9 @@ describe("site styles", () => {
 
   it("stabilizes X sticky timeline headers on macOS WKWebView when site_styles is on", () => {
     const mac = injectedStyles("x.com", { mac: true });
-    expect(mac.content).toContain('[data-testid="primaryColumn"] > div > div:first-child');
+    expect(mac.content).toContain(
+      '[data-testid="primaryColumn"] > div > div:first-child',
+    );
     expect(mac.content).toContain("main header[data-page-header]");
     expect(mac.content).toContain("top: 0 !important;");
     expect(mac.content).toContain("backdrop-filter: none !important;");
