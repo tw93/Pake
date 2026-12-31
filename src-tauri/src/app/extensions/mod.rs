@@ -34,12 +34,14 @@ pub fn unpacked(directory: &Path) -> Vec<PathBuf> {
 }
 
 /// What the app shows for one extension: its folder name, the name its
-/// manifest gives it, and the page where its settings are.
+/// manifest gives it, the page where its settings are, and whether it defines
+/// a browser action (which may listen to `action.onClicked` with no popup).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installed {
     pub id: String,
     pub name: String,
     pub page: Option<String>,
+    pub has_action: bool,
 }
 
 /// The argument a second launch passes to open one extension's page, as in
@@ -69,6 +71,7 @@ pub fn installed(directory: &Path) -> Vec<Installed> {
                 id,
                 name,
                 page: settings_page(&manifest),
+                has_action: has_action(&manifest),
             })
         })
         .collect()
@@ -87,6 +90,13 @@ fn settings_page(manifest: &serde_json::Value) -> Option<String> {
     .find_map(|pointer| manifest.pointer(pointer)?.as_str())
     .map(|page| page.trim_start_matches('/').to_owned())
     .filter(|page| !page.is_empty())
+}
+
+fn has_action(manifest: &serde_json::Value) -> bool {
+    manifest
+        .get("action")
+        .or_else(|| manifest.get("browser_action"))
+        .is_some_and(|value| value.is_object())
 }
 
 /// A manifest names itself outright or as `__MSG_key__`, a key into the
@@ -156,6 +166,15 @@ mod tests {
         fs::create_dir_all(&bare).unwrap();
         fs::write(bare.join("manifest.json"), r#"{"name":"__MSG_missing__"}"#).unwrap();
 
+        // Action without a popup: still invocable through performActionForTab.
+        let action_only = directory.join("e-action");
+        fs::create_dir_all(&action_only).unwrap();
+        fs::write(
+            action_only.join("manifest.json"),
+            r#"{"name":"Action Only","action":{"default_title":"Clip"}}"#,
+        )
+        .unwrap();
+
         assert_eq!(
             installed(&directory),
             vec![
@@ -163,16 +182,25 @@ mod tests {
                     id: "a-localized".into(),
                     name: "Localized".into(),
                     page: Some("popup.html".into()),
+                    has_action: true,
                 },
                 Installed {
                     id: "b-plain".into(),
                     name: "Plain".into(),
                     page: Some("options.html".into()),
+                    has_action: false,
                 },
                 Installed {
                     id: "d-bare".into(),
                     name: "d-bare".into(),
                     page: None,
+                    has_action: false,
+                },
+                Installed {
+                    id: "e-action".into(),
+                    name: "Action Only".into(),
+                    page: None,
+                    has_action: true,
                 },
             ]
         );

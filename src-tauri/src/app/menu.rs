@@ -314,8 +314,11 @@ pub fn set_app_menu(
             &navigation_menu(app, &labels)?,
         ],
     )?;
-    // Only an app with an extension that has settings to show gets the menu.
-    if extensions.iter().any(|extension| extension.page.is_some()) {
+    // Only an app with an extension that has a page or action gets the menu.
+    if extensions
+        .iter()
+        .any(|extension| extension.page.is_some() || extension.has_action)
+    {
         menu.append(&extensions_menu(app, extensions, &labels)?)?;
     }
     menu.append(&window_submenu)?;
@@ -554,7 +557,7 @@ fn extensions_menu(
     let menu = Submenu::new(app, labels.extensions, true)?;
     for extension in extensions
         .iter()
-        .filter(|extension| extension.page.is_some())
+        .filter(|extension| extension.page.is_some() || extension.has_action)
     {
         menu.append(&MenuItem::with_id(
             app,
