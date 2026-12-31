@@ -129,4 +129,26 @@ describe("site styles", () => {
     expect(off.immersive).toContain("#pake-top-dom");
     expect(off.immersive).toContain("ytd-masthead");
   });
+
+  it("stabilizes X sticky timeline headers on macOS WKWebView when site_styles is on", () => {
+    const mac = injectedStyles("x.com", { mac: true });
+    expect(mac.content).toContain('[data-testid="primaryColumn"] > div > div:first-child');
+    expect(mac.content).toContain("main header[data-page-header]");
+    expect(mac.content).toContain("top: 0 !important;");
+    expect(mac.content).toContain("backdrop-filter: none !important;");
+    expect(mac.content).toContain("rgb(21, 32, 43)");
+    expect(mac.content).not.toContain("#react-root");
+
+    const twitter = injectedStyles("twitter.com", { mac: true });
+    expect(twitter.content).toContain("main header[data-page-header]");
+
+    const win = injectedStyles("x.com", { mac: false });
+    expect(win.content).not.toContain("data-page-header");
+
+    const restyled = injectedStyles("x.com", {
+      mac: true,
+      pakeConfig: { site_styles: false },
+    });
+    expect(restyled.content).not.toContain("data-page-header");
+  });
 });

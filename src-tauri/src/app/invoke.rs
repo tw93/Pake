@@ -330,8 +330,14 @@ fn render_badge_bgra(text: &str) -> [u8; BADGE_ICON_SIZE * BADGE_ICON_SIZE * 4] 
     pixels
 }
 
-#[cfg(target_os = "macos")]
 fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
+    let has_unread = label.is_some_and(|s| !s.trim().is_empty());
+    crate::app::setup::sync_tray_unread_dot(app, has_unread);
+    apply_platform_badge_label(app, label)
+}
+
+#[cfg(target_os = "macos")]
+fn apply_platform_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSApplication;
     use objc2_foundation::NSString;
@@ -426,7 +432,7 @@ fn create_windows_badge_hicon(text: &str) -> Option<*mut core::ffi::c_void> {
 }
 
 #[cfg(target_os = "windows")]
-fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
+fn apply_platform_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
     use windows::core::PCWSTR;
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
@@ -480,7 +486,7 @@ fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String>
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-fn apply_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
+fn apply_platform_badge_label(app: &AppHandle, label: Option<&str>) -> Result<(), String> {
     let window = app
         .get_webview_window("pake")
         .ok_or("Main window not found")?;

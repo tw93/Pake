@@ -18,6 +18,124 @@ use tauri::{
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
+const TRAY_ICON_ID: &str = "pake-tray";
+
+struct TrayIconState {
+    width: u32,
+    height: u32,
+    base_rgba: Vec<u8>,
+    badged_rgba: Vec<u8>,
+    showing_dot: bool,
+}
+
+static TRAY_ICON_STATE: Mutex<Option<TrayIconState>> = Mutex::new(None);
+
+/// Composites a crisp anti-aliased `#FF3B30` unread dot with a subtle transparent
+/// knockout halo in the top-right corner of a straight-RGBA tray icon so it reads
+/// cleanly against both light and dark icons and menu bars/taskbars (#959).
+fn render_tray_unread_dot(base_rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let mut out = base_rgba.to_vec();
+    let expected = (width as usize)
+        .saturating_mul(height as usize)
+        .saturating_mul(4);
+    if width == 0 || height == 0 || out.len() != expected {
+        return out;
+    }
+
+    let side = width.min(height) as f32;
+    let radius = (side * 0.165).max(2.5);
+    let gap = (side * 0.045).max(1.0);
+    let margin = (side * 0.04).max(0.5);
+    let cx = width as f32 - radius - margin;
+    let cy = radius + margin;
+    let halo_r = radius + gap;
+
+    for y in 0..height {
+        for x in 0..width {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist > halo_r + 1.0 {
+                continue;
+            }
+            let idx = ((y as usize) * (width as usize) + (x as usize)) * 4;
+            let dot_cov = (radius + 0.5 - dist).clamp(0.0, 1.0);
+            let halo_cov = (halo_r + 0.5 - dist).clamp(0.0, 1.0);
+
+            // First knock out underlying icon alpha inside the halo ring so the
+            // dot separates cleanly from busy or bright app icons.
+            let dst_a = (out[idx + 3] as f32 / 255.0) * (1.0 - halo_cov);
+            let src_a = dot_cov;
+            let out_a = src_a + dst_a * (1.0 - src_a);
+            if out_a <= 0.0 {
+                out[idx] = 0;
+                out[idx + 1] = 0;
+                out[idx + 2] = 0;
+                out[idx + 3] = 0;
+            } else {
+                let blend = |src: f32, dst: u8| -> u8 {
+                    let v = (src * src_a + (dst as f32) * dst_a * (1.0 - src_a)) / out_a;
+                    v.round().clamp(0.0, 255.0) as u8
+                };
+                out[idx] = blend(255.0, out[idx]);
+                out[idx + 1] = blend(59.0, out[idx + 1]);
+                out[idx + 2] = blend(48.0, out[idx + 2]);
+                out[idx + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn store_tray_base_icon(icon: &tauri::image::Image<'_>) {
+    let width = icon.width();
+    let height = icon.height();
+    let base_rgba = icon.rgba().to_vec();
+    let badged_rgba = render_tray_unread_dot(&base_rgba, width, height);
+    if let Ok(mut slot) = TRAY_ICON_STATE.lock() {
+        *slot = Some(TrayIconState {
+            width,
+            height,
+            base_rgba,
+            badged_rgba,
+            showing_dot: false,
+        });
+    }
+}
+
+/// Switches the system tray / menu bar icon between its base bitmap and the
+/// unread-dot overlay whenever unread status changes. No-op when the app has no tray.
+pub fn sync_tray_unread_dot(app: &AppHandle, has_unread: bool) {
+    let update = {
+        let Ok(mut slot) = TRAY_ICON_STATE.lock() else {
+            return;
+        };
+        let Some(state) = slot.as_mut() else {
+            return;
+        };
+        if state.showing_dot == has_unread {
+            return;
+        }
+        state.showing_dot = has_unread;
+        let rgba = if has_unread {
+            state.badged_rgba.clone()
+        } else {
+            state.base_rgba.clone()
+        };
+        (rgba, state.width, state.height)
+    };
+
+    let (rgba, width, height) = update;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(tray) = handle.tray_by_id(TRAY_ICON_ID) {
+            let image = tauri::image::Image::new_owned(rgba, width, height);
+            let _ = tray.set_icon(Some(image));
+            let _ = tray.set_icon_as_template(false);
+        }
+    });
+}
+
 #[cfg(target_os = "windows")]
 const TRAY_EXTENSION_ITEM_PREFIX: &str = "tray_extension_settings:";
 
@@ -742,13 +860,13 @@ pub fn set_system_tray(
         (built, Some(always_on_top))
     };
 
-    app.app_handle().remove_tray_by_id("pake-tray");
+    app.app_handle().remove_tray_by_id(TRAY_ICON_ID);
 
     let menu_revealed = startup_revealed.clone();
     let click_revealed = startup_revealed;
     // Whether the left press on the tray icon found the popover open (see the press branch).
     let tray_press_closes: Arc<Mutex<Option<bool>>> = Arc::new(Mutex::new(None));
-    let mut tray_builder = TrayIconBuilder::new()
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ICON_ID)
         .menu(&menu)
         // A menu-bar-only Mac app or popover has no Dock/taskbar button, so its
         // tray icon toggles the window on left click and opens the menu on right click.
@@ -925,6 +1043,7 @@ pub fn set_system_tray(
     };
 
     if let Some(icon) = resolved_icon {
+        store_tray_base_icon(&icon);
         tray_builder = tray_builder.icon(icon);
     } else {
         eprintln!("[Pake] No tray icon available; tray will build without an icon.");
@@ -1004,6 +1123,34 @@ pub fn set_global_shortcut(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tray_unread_dot_paints_top_right_and_preserves_rest() {
+        for size in [16u32, 32, 44, 64] {
+            let base = [40u8, 60, 80, 255].repeat((size * size) as usize);
+            let badged = render_tray_unread_dot(&base, size, size);
+            assert_eq!(badged.len(), base.len());
+
+            // Bottom-left pixel stays completely untouched.
+            let bl = (((size - 1) * size) as usize) * 4;
+            assert_eq!(&badged[bl..bl + 4], &[40, 60, 80, 255]);
+
+            // Top-right quadrant contains opaque #FF3B30 red dot pixels.
+            let mut red_pixels = 0usize;
+            for y in 0..(size / 2) {
+                for x in (size / 2)..size {
+                    let i = ((y * size + x) as usize) * 4;
+                    if badged[i] >= 245 && badged[i + 1] <= 70 && badged[i + 2] <= 60 && badged[i + 3] == 255 {
+                        red_pixels += 1;
+                    }
+                }
+            }
+            assert!(red_pixels >= 9, "expected crisp red dot at {size}x{size}, got {red_pixels}");
+        }
+
+        // Degenerate dimensions never panic.
+        assert!(render_tray_unread_dot(&[], 0, 0).is_empty());
+    }
 
     #[test]
     fn tray_labels_cover_all_five_languages() {
