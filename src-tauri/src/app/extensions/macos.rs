@@ -847,9 +847,7 @@ fn perform_action(id: &str) {
             return;
         };
         let active = host.window.active();
-        let tab = active
-            .as_deref()
-            .map(ProtocolObject::from_ref);
+        let tab = active.as_deref().map(ProtocolObject::from_ref);
         unsafe {
             context.performActionForTab(tab);
         }
