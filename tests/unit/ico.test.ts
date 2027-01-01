@@ -247,6 +247,48 @@ describe('ensureMultiResolutionIco', () => {
     expect(sixteen!.data.equals(tiny)).toBe(true);
   });
 
+  it('expands a single-frame BMP DIB ICO into every Windows standard size', async () => {
+    const dir = makeTempDir();
+    const source = path.join(dir, 'dib.ico');
+    const output = path.join(dir, 'multi.ico');
+
+    const size = 32;
+    const stride = size * 4;
+    const maskStride = Math.ceil(size / 32) * 4;
+    const dib = Buffer.alloc(40 + (stride + maskStride) * size);
+    dib.writeUInt32LE(40, 0);
+    dib.writeInt32LE(size, 4);
+    dib.writeInt32LE(size * 2, 8);
+    dib.writeUInt16LE(1, 12);
+    dib.writeUInt16LE(32, 14);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const offset = 40 + y * stride + x * 4;
+        dib[offset] = 255;
+        dib[offset + 1] = 0;
+        dib[offset + 2] = 0;
+        dib[offset + 3] = 255;
+      }
+    }
+    fs.writeFileSync(source, buildIcoFromPngBuffers([{ size, png: dib }]));
+
+    const ok = await ensureMultiResolutionIco(source, output, 256);
+    expect(ok).toBe(true);
+
+    const entries = parseIcoHeader(fs.readFileSync(output));
+    const sizes = entries.map((entry) => Math.max(entry.width, entry.height));
+    expect(sizes[0]).toBe(256);
+    for (const expected of WIN_STANDARD_ICO_SIZES) {
+      expect(sizes).toContain(expected);
+    }
+
+    const pixel = await sharp(entries[0].data)
+      .extract({ left: 128, top: 128, width: 1, height: 1 })
+      .raw()
+      .toBuffer();
+    expect([...pixel]).toEqual([0, 0, 255, 255]);
+  });
+
   it('falls back gracefully when the source ICO is malformed', async () => {
     const dir = makeTempDir();
     const source = path.join(dir, 'bad.ico');

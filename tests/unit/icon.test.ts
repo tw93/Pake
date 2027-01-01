@@ -13,7 +13,11 @@ vi.mock('execa', () => ({
 }));
 
 import { downloadIcon, generateMacOSIcns, handleIcon } from '@/options/icon';
-import { buildIcoFromPngBuffers } from '@/utils/ico';
+import {
+  buildIcoFromPngBuffers,
+  readIcoAsPng,
+  WIN_STANDARD_ICO_SIZES,
+} from '@/utils/ico';
 import { getIconSourcePriority } from '@/utils/icon-source';
 import { beginBuildCancellation } from '@/utils/build-workspace';
 import { DEFAULT_PAKE_OPTIONS } from '@/defaults';
@@ -413,5 +417,243 @@ describe('downloadIcon', () => {
         1000,
       ),
     ).resolves.toBeNull();
+  });
+});
+
+describe('Windows ICO icon handling', () => {
+  async function winIconModule() {
+    vi.resetModules();
+    vi.doMock('@/utils/platform', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('@/utils/platform')>()),
+      IS_MAC: false,
+      IS_LINUX: false,
+      IS_WIN: true,
+    }));
+    const [iconModule, dirModule, loggerModule] = await Promise.all([
+      import('@/options/icon'),
+      import('@/utils/dir'),
+      import('@/options/logger'),
+    ]);
+    return {
+      ...iconModule,
+      setBuildDirectory: dirModule.setBuildDirectory,
+      packageDirectory: dirModule.packageDirectory,
+      logger: loggerModule.default,
+    };
+  }
+
+  function makeSolidDibIco(
+    size: number,
+    r: number,
+    g: number,
+    b: number,
+    a = 255,
+  ): Buffer {
+    const stride = size * 4;
+    const maskStride = Math.ceil(size / 32) * 4;
+    const dib = Buffer.alloc(40 + (stride + maskStride) * size);
+    dib.writeUInt32LE(40, 0);
+    dib.writeInt32LE(size, 4);
+    dib.writeInt32LE(size * 2, 8);
+    dib.writeUInt16LE(1, 12);
+    dib.writeUInt16LE(32, 14);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const offset = 40 + y * stride + x * 4;
+        dib[offset] = b;
+        dib[offset + 1] = g;
+        dib[offset + 2] = r;
+        dib[offset + 3] = a;
+      }
+    }
+    return buildIcoFromPngBuffers([{ size, png: dib }]);
+  }
+
+  function parseIcoSizes(buffer: Buffer): number[] {
+    const count = buffer.readUInt16LE(4);
+    const sizes: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const offset = 6 + i * 16;
+      const width = buffer.readUInt8(offset) || 256;
+      const height = buffer.readUInt8(offset + 1) || 256;
+      sizes.push(Math.max(width, height));
+    }
+    return sizes;
+  }
+
+  afterEach(() => {
+    vi.doUnmock('@/utils/platform');
+    vi.resetModules();
+  });
+
+  it('uses a site favicon.ico on Windows during automatic icon discovery', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-win-ico-'));
+    generatedIconDirs.push(workspace);
+    const icoBytes = makeSolidDibIco(32, 220, 40, 30, 255);
+
+    const { handleIcon, setBuildDirectory, packageDirectory } =
+      await winIconModule();
+    setBuildDirectory(workspace);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (requestUrl: string) => {
+        if (requestUrl === 'http://192.168.1.10:8096/favicon.ico') {
+          return new Response(new Uint8Array(icoBytes), {
+            status: 200,
+            headers: { 'content-type': 'image/x-icon' },
+          });
+        }
+        return new Response('', { status: 404 });
+      }),
+    );
+
+    try {
+      const result = await handleIcon(
+        {
+          ...DEFAULT_PAKE_OPTIONS,
+          name: 'Win Tool',
+          identifier: 'com.pake.wintool',
+        },
+        'http://192.168.1.10:8096/web/',
+      );
+
+      expect(result).toBe(
+        path.join(workspace, 'src-tauri', 'png', 'win_tool_256.ico'),
+      );
+      const output = fs.readFileSync(result);
+      const sizes = parseIcoSizes(output);
+      expect(sizes[0]).toBe(256);
+      for (const expected of WIN_STANDARD_ICO_SIZES) {
+        expect(sizes).toContain(expected);
+      }
+
+      const decoded = await readIcoAsPng(result);
+      expect(decoded).not.toBeNull();
+      const pixel = await sharp(decoded!)
+        .extract({ left: 128, top: 128, width: 1, height: 1 })
+        .raw()
+        .toBuffer();
+      expect([...pixel]).toEqual([220, 40, 30, 255]);
+    } finally {
+      setBuildDirectory(packageDirectory);
+    }
+  });
+
+  it('uses a PNG-in-ICO favicon on Windows during automatic icon discovery', async () => {
+    const workspace = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'pake-win-pngico-'),
+    );
+    generatedIconDirs.push(workspace);
+    const pngFrame = await sharp({
+      create: {
+        width: 64,
+        height: 64,
+        channels: 4,
+        background: { r: 20, g: 180, b: 90, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const icoBytes = buildIcoFromPngBuffers([{ size: 64, png: pngFrame }]);
+
+    const { handleIcon, setBuildDirectory, packageDirectory } =
+      await winIconModule();
+    setBuildDirectory(workspace);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (requestUrl: string) => {
+        if (requestUrl === 'http://localhost:3000/favicon.ico') {
+          return new Response(new Uint8Array(icoBytes), {
+            status: 200,
+            headers: { 'content-type': 'image/vnd.microsoft.icon' },
+          });
+        }
+        return new Response('', { status: 404 });
+      }),
+    );
+
+    try {
+      const result = await handleIcon(
+        {
+          ...DEFAULT_PAKE_OPTIONS,
+          name: 'Local App',
+          identifier: 'com.pake.localapp',
+        },
+        'http://localhost:3000/',
+      );
+
+      expect(result).toBe(
+        path.join(workspace, 'src-tauri', 'png', 'local_app_256.ico'),
+      );
+      const decoded = await readIcoAsPng(result);
+      expect(decoded).not.toBeNull();
+      const pixel = await sharp(decoded!)
+        .extract({ left: 128, top: 128, width: 1, height: 1 })
+        .raw()
+        .toBuffer();
+      expect([...pixel]).toEqual([20, 180, 90, 255]);
+    } finally {
+      setBuildDirectory(packageDirectory);
+    }
+  });
+
+  it('skips a fully transparent favicon.ico on Windows', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-win-blank-'));
+    generatedIconDirs.push(workspace);
+    const defaultIco = path.join(workspace, 'src-tauri', 'png', 'icon_256.ico');
+    fsExtra.outputFileSync(defaultIco, makeSolidDibIco(32, 0, 0, 0, 255));
+
+    const transparentPng = await sharp({
+      create: {
+        width: 32,
+        height: 32,
+        channels: 4,
+        background: { r: 255, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const blankIco = buildIcoFromPngBuffers([
+      { size: 32, png: transparentPng },
+    ]);
+
+    const { handleIcon, setBuildDirectory, packageDirectory, logger } =
+      await winIconModule();
+    setBuildDirectory(workspace);
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (requestUrl: string) => {
+        if (requestUrl === 'http://localhost:3000/favicon.ico') {
+          return new Response(new Uint8Array(blankIco), {
+            status: 200,
+            headers: { 'content-type': 'image/x-icon' },
+          });
+        }
+        return new Response('', { status: 404 });
+      }),
+    );
+
+    try {
+      const result = await handleIcon(
+        {
+          ...DEFAULT_PAKE_OPTIONS,
+          name: 'Blank Probe',
+          identifier: 'com.pake.blankprobe',
+        },
+        'http://localhost:3000/',
+      );
+
+      expect(result).toBe(defaultIco);
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('ICO frame is fully transparent'),
+      );
+    } finally {
+      warn.mockRestore();
+      setBuildDirectory(packageDirectory);
+    }
   });
 });

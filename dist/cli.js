@@ -3396,21 +3396,26 @@ async function decodeFrameToPng(entry) {
     if (frameLooksLikePng(entry)) {
         return Buffer.from(entry.data);
     }
-    // BMP DIB frames need to go through sharp's ico-to-PNG path, which only
-    // works on the full ICO container. Fall back to letting the caller use a
-    // sharp pipeline against the original ICO for the missing source.
-    return null;
+    try {
+        return await dibFrameToPng(entry);
+    }
+    catch {
+        return null;
+    }
 }
 async function pickLargestFrameAsPng(buffer, entries) {
-    const largest = [...entries].sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height))[0];
-    if (largest) {
+    if (entries.length === 0)
+        return null;
+    const largest = largestFrame(entries);
+    const directoryEnd = ICO_HEADER_SIZE + entries.length * ICO_DIR_ENTRY_SIZE;
+    if (largest.imageOffset >= directoryEnd) {
         const decoded = await decodeFrameToPng(largest);
         if (decoded) {
             return decoded;
         }
     }
-    // Fallback: let sharp render directly from the ICO buffer. sharp picks the
-    // largest embedded frame on its own.
+    // Fallback: let sharp render directly from the ICO buffer if a future
+    // libvips build supports a frame format dibFrameToPng does not.
     try {
         const sharp = await loadSharp$1();
         return await sharp(buffer).png().toBuffer();
@@ -3700,11 +3705,17 @@ async function convertIconFormat(inputPath, appName) {
         await fsExtra.ensureDir(platformOutputDir);
         const processedInputPath = await preprocessIcon(inputPath);
         const iconName = getIconBaseName(appName);
+        const processedInput = processedInputPath === inputPath &&
+            path.extname(inputPath).toLowerCase() === '.ico'
+            ? ((await readIcoAsPng(inputPath)) ?? inputPath)
+            : processedInputPath;
         // Generate platform-specific format
         if (IS_WIN) {
             const sharp = await loadSharp();
             const icoPath = path.join(platformOutputDir, `${iconName}_256${PLATFORM_CONFIG.win.format}`);
-            const sourceBuffer = await fsExtra.readFile(processedInputPath);
+            const sourceBuffer = Buffer.isBuffer(processedInput)
+                ? processedInput
+                : await fsExtra.readFile(processedInput);
             const frames = await Promise.all(PLATFORM_CONFIG.win.sizes.map(async (size) => {
                 const png = await sharp(sourceBuffer)
                     .resize(size, size, {
@@ -3716,14 +3727,13 @@ async function convertIconFormat(inputPath, appName) {
                     .toBuffer();
                 return { size, png };
             }));
+            if (Buffer.isBuffer(processedInput)) {
+                await assertVisibleIco(frames[frames.length - 1].png);
+            }
             const icoBuffer = buildIcoFromPngBuffers(frames);
             await fsExtra.outputFile(icoPath, icoBuffer);
             return icoPath;
         }
-        const processedInput = processedInputPath === inputPath &&
-            path.extname(inputPath).toLowerCase() === '.ico'
-            ? ((await readIcoAsPng(inputPath)) ?? inputPath)
-            : processedInputPath;
         if (IS_LINUX) {
             const sharp = await loadSharp();
             const outputPath = path.join(platformOutputDir, `${iconName}_${PLATFORM_CONFIG.linux.size}${PLATFORM_CONFIG.linux.format}`);
