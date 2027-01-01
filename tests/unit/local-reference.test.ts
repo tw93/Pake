@@ -29,6 +29,33 @@ it('names a file beside the page that a single-file package leaves out', async (
   expect(await findLocalReference(file)).toBe('css/site.css');
 });
 
+it('finds assets served from the root of the packaged folder', async () => {
+  fs.mkdirSync(path.join(folder, 'assets'));
+  fs.writeFileSync(path.join(folder, 'assets', 'app.js'), '');
+  const file = page(
+    '<script type="module" crossorigin src="/assets/app.js?v=2"></script>',
+  );
+  expect(await findLocalReference(file)).toBe('assets/app.js');
+});
+
+it('ignores the site root and network paths even with a matching folder', async () => {
+  fs.mkdirSync(path.join(folder, 'cdn.example'));
+  fs.writeFileSync(path.join(folder, 'cdn.example', 'app.js'), '');
+  const file = page(
+    '<iframe src="/"></iframe><script src="//cdn.example/app.js"></script>',
+  );
+  expect(await findLocalReference(file)).toBeNull();
+});
+
+it('skips the entry page and directories and resolves .. at the site root', async () => {
+  fs.mkdirSync(path.join(folder, 'charts'));
+  fs.writeFileSync(path.join(folder, 'plot.js'), '');
+  const file = page(
+    '<link rel="canonical" href="/page.html"><iframe src="/charts/"></iframe><script src="/../plot.js"></script>',
+  );
+  expect(await findLocalReference(file)).toBe('plot.js');
+});
+
 it('finds a URL-encoded asset after removing the query and fragment', async () => {
   const asset = '主题 #1.css';
   fs.writeFileSync(path.join(folder, asset), '');

@@ -1541,7 +1541,9 @@ async function findLocalReference(htmlPath) {
     const html = await fsExtra.readFile(htmlPath, 'utf-8');
     const references = html.matchAll(/<(?:script|link|img|iframe|source|video|audio)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/gi);
     for (const [, reference] of references) {
-        if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference))
+        // --use-local-file serves this folder at the app root. A double slash
+        // points to another host, but /assets/app.js is a file in this folder.
+        if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(reference))
             continue;
         let file = reference.replace(/[?#].*$/, '');
         if (!file)
@@ -1555,9 +1557,15 @@ async function findLocalReference(htmlPath) {
             if (!(error instanceof URIError))
                 throw error;
         }
-        if (await fsExtra.pathExists(path.join(path.dirname(htmlPath), file))) {
-            return file;
+        if (file.startsWith('/')) {
+            // Resolve .. at the site root before joining with the local folder.
+            file = path.posix.normalize(file.replace(/\\/g, '/')).slice(1);
         }
+        if (!file || file === path.basename(htmlPath))
+            continue;
+        const asset = path.join(path.dirname(htmlPath), file);
+        if ((await fsExtra.stat(asset).catch(() => null))?.isFile())
+            return file;
     }
     return null;
 }
