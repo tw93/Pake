@@ -517,7 +517,8 @@
         : `${active}/${total}${state.truncated ? "+" : ""}`;
   }
 
-  function runSearch(query = state.query) {
+  function runSearch(query = state.query, refresh = false) {
+    const active = refresh && state.matches[state.activeIndex];
     clearTimeout(state.searchTimer);
     state.query = query;
     // A full scan includes any pending page edits. Disconnect while replacing
@@ -537,14 +538,25 @@
       const result = collectMatches(query);
       state.matches = result.matches;
       state.truncated = result.truncated;
-      state.activeIndex = state.matches.length > 0 ? 0 : -1;
+      // DOM highlights can replace the original text node. Fall back to
+      // the nearest available index if the previous match is gone.
+      const index = active
+        ? state.matches.findIndex(
+            (match) =>
+              match.node === active.node && match.start === active.start,
+          )
+        : -1;
+      state.activeIndex =
+        index >= 0
+          ? index
+          : Math.min(active ? state.activeIndex : 0, state.matches.length - 1);
 
       if (!applyCustomHighlights()) {
         applyDomHighlights();
       }
 
       updateCounter();
-      scrollActiveIntoView();
+      if (!active) scrollActiveIntoView();
       return getState();
     } finally {
       if (state.isOpen) {
@@ -553,9 +565,12 @@
     }
   }
 
-  function debounceSearch(query) {
+  function debounceSearch(query, refresh = false) {
     clearTimeout(state.searchTimer);
-    state.searchTimer = setTimeout(() => runSearch(query), SEARCH_DEBOUNCE_MS);
+    state.searchTimer = setTimeout(
+      () => runSearch(query, refresh),
+      SEARCH_DEBOUNCE_MS,
+    );
   }
 
   function next() {
@@ -607,7 +622,7 @@
       if (mutations.every((mutation) => isFindPanelNode(mutation.target))) {
         return;
       }
-      debounceSearch(state.query);
+      if (state.input.value === state.query) debounceSearch(state.query, true);
     });
 
     state.observer.observe(document.body, {

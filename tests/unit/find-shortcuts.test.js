@@ -362,6 +362,32 @@ describe("Find injection", () => {
     expect(context.window.pakeFind.getState().matchCount).toBe(0);
   });
 
+  it("keeps the active match when the page changes", async () => {
+    vi.useFakeTimers();
+    try {
+      const paragraph = createElement("p");
+      const nodes = [createTextNode("Alpha alpha", paragraph)];
+      const context = loadFindScript({ nodes, observeMutations: true });
+      const find = context.window.pakeFind;
+      find.open();
+      find.search("alpha");
+      find.next();
+
+      nodes.unshift(createTextNode("alpha", paragraph));
+      context.notifyMutation({ type: "childList", target: paragraph });
+      await vi.advanceTimersByTimeAsync(650);
+      expect(find.getState().activeIndex).toBe(2);
+
+      nodes.pop();
+      context.notifyMutation({ type: "childList", target: paragraph });
+      await vi.advanceTimersByTimeAsync(650);
+      expect(find.getState().activeIndex).toBe(0);
+      find.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores its own DOM highlights but searches real changes and stops on close", async () => {
     vi.useFakeTimers();
     try {
