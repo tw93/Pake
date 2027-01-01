@@ -296,6 +296,12 @@ async function convertIconFormat(
     const processedInputPath = await preprocessIcon(inputPath);
     const iconName = getIconBaseName(appName);
 
+    const processedInput =
+      processedInputPath === inputPath &&
+      path.extname(inputPath).toLowerCase() === '.ico'
+        ? ((await readIcoAsPng(inputPath)) ?? inputPath)
+        : processedInputPath;
+
     // Generate platform-specific format
     if (IS_WIN) {
       const sharp = await loadSharp();
@@ -303,7 +309,9 @@ async function convertIconFormat(
         platformOutputDir,
         `${iconName}_256${PLATFORM_CONFIG.win.format}`,
       );
-      const sourceBuffer = await fsExtra.readFile(processedInputPath);
+      const sourceBuffer = Buffer.isBuffer(processedInput)
+        ? processedInput
+        : await fsExtra.readFile(processedInput);
       const frames = await Promise.all(
         (PLATFORM_CONFIG.win.sizes as number[]).map(async (size) => {
           const png = await sharp(sourceBuffer)
@@ -317,16 +325,13 @@ async function convertIconFormat(
           return { size, png };
         }),
       );
+      if (Buffer.isBuffer(processedInput)) {
+        await assertVisibleIco(frames[frames.length - 1].png);
+      }
       const icoBuffer = buildIcoFromPngBuffers(frames);
       await fsExtra.outputFile(icoPath, icoBuffer);
       return icoPath;
     }
-
-    const processedInput =
-      processedInputPath === inputPath &&
-      path.extname(inputPath).toLowerCase() === '.ico'
-        ? ((await readIcoAsPng(inputPath)) ?? inputPath)
-        : processedInputPath;
 
     if (IS_LINUX) {
       const sharp = await loadSharp();

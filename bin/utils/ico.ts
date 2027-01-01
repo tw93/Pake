@@ -305,28 +305,29 @@ async function decodeFrameToPng(entry: IcoEntry): Promise<Buffer | null> {
   if (frameLooksLikePng(entry)) {
     return Buffer.from(entry.data);
   }
-  // BMP DIB frames need to go through sharp's ico-to-PNG path, which only
-  // works on the full ICO container. Fall back to letting the caller use a
-  // sharp pipeline against the original ICO for the missing source.
-  return null;
+  try {
+    return await dibFrameToPng(entry);
+  } catch {
+    return null;
+  }
 }
 
 async function pickLargestFrameAsPng(
   buffer: Buffer,
   entries: IcoEntry[],
 ): Promise<Buffer | null> {
-  const largest = [...entries].sort(
-    (a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height),
-  )[0];
-  if (largest) {
+  if (entries.length === 0) return null;
+  const largest = largestFrame(entries);
+  const directoryEnd = ICO_HEADER_SIZE + entries.length * ICO_DIR_ENTRY_SIZE;
+  if (largest.imageOffset >= directoryEnd) {
     const decoded = await decodeFrameToPng(largest);
     if (decoded) {
       return decoded;
     }
   }
 
-  // Fallback: let sharp render directly from the ICO buffer. sharp picks the
-  // largest embedded frame on its own.
+  // Fallback: let sharp render directly from the ICO buffer if a future
+  // libvips build supports a frame format dibFrameToPng does not.
   try {
     const sharp = await loadSharp();
     return await sharp(buffer).png().toBuffer();
