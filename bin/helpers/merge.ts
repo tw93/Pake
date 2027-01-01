@@ -274,7 +274,9 @@ export async function findLocalReference(
     /<(?:script|link|img|iframe|source|video|audio)\b[^>]*?\s(?:src|href)\s*=\s*["']([^"']+)["']/gi,
   );
   for (const [, reference] of references) {
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(reference)) continue;
+    // --use-local-file serves this folder at the app root. A double slash
+    // points to another host, but /assets/app.js is a file in this folder.
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(reference)) continue;
     let file = reference.replace(/[?#].*$/, '');
     if (!file) continue;
     // Strip the query and fragment first: an encoded # belongs to the filename.
@@ -284,9 +286,13 @@ export async function findLocalReference(
       // A literal % (e.g. 100%.png) is valid on disk. Keep the original path.
       if (!(error instanceof URIError)) throw error;
     }
-    if (await fsExtra.pathExists(path.join(path.dirname(htmlPath), file))) {
-      return file;
+    if (file.startsWith('/')) {
+      // Resolve .. at the site root before joining with the local folder.
+      file = path.posix.normalize(file.replace(/\\/g, '/')).slice(1);
     }
+    if (!file || file === path.basename(htmlPath)) continue;
+    const asset = path.join(path.dirname(htmlPath), file);
+    if ((await fsExtra.stat(asset).catch(() => null))?.isFile()) return file;
   }
   return null;
 }
