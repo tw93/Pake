@@ -2,12 +2,17 @@
 use crate::app::navigation::{history_step, navigate_home, prompt_open_url, reload_window};
 use crate::app::window::open_additional_window_safe;
 use crate::util::{app_product_name, confirm_clear_cache_and_restart, UiLanguage};
+use objc2::{rc::Retained, runtime::AnyObject, AnyThread, MainThreadMarker};
+use objc2_app_kit::{
+    NSAboutPanelOptionApplicationName, NSAboutPanelOptionCredits, NSApplication,
+    NSLinkAttributeName,
+};
+use objc2_foundation::{ns_string, NSAttributedString, NSDictionary, NSString};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Manager, WebviewWindow, Wry};
-use tauri_plugin_opener::OpenerExt;
 
 /// Menu ids of the Extensions menu start with this; the rest is the folder name.
 const EXTENSION_ITEM_PREFIX: &str = "extension_settings:";
@@ -57,7 +62,6 @@ pub struct MenuLabels {
     pub minimize: &'static str,
     pub zoom_window: &'static str,
     pub always_on_top: &'static str,
-    pub help: &'static str,
     pub built_with_pake: &'static str,
 }
 
@@ -106,7 +110,6 @@ impl MenuLabels {
                 minimize: "Minimize",
                 zoom_window: "Zoom",
                 always_on_top: "Always on Top",
-                help: "Help",
                 built_with_pake: "Built with Pake",
             },
             UiLanguage::SimplifiedChinese => Self {
@@ -151,7 +154,6 @@ impl MenuLabels {
                 minimize: "最小化",
                 zoom_window: "缩放",
                 always_on_top: "窗口置顶",
-                help: "帮助",
                 built_with_pake: "使用 Pake 构建",
             },
             UiLanguage::TraditionalChinese => Self {
@@ -196,7 +198,6 @@ impl MenuLabels {
                 minimize: "最小化",
                 zoom_window: "縮放",
                 always_on_top: "視窗置頂",
-                help: "輔助說明",
                 built_with_pake: "使用 Pake 建置",
             },
             UiLanguage::German => Self {
@@ -241,7 +242,6 @@ impl MenuLabels {
                 minimize: "Im Dock ablegen",
                 zoom_window: "Zoomen",
                 always_on_top: "Immer im Vordergrund",
-                help: "Hilfe",
                 built_with_pake: "Erstellt mit Pake",
             },
             UiLanguage::French => Self {
@@ -286,7 +286,6 @@ impl MenuLabels {
                 minimize: "Placer dans le Dock",
                 zoom_window: "Réduire/agrandir",
                 always_on_top: "Toujours au premier plan",
-                help: "Aide",
                 built_with_pake: "Créé avec Pake",
             },
         }
@@ -322,7 +321,6 @@ pub fn set_app_menu(
         menu.append(&extensions_menu(app, extensions, &labels)?)?;
     }
     menu.append(&window_submenu)?;
-    menu.append(&help_menu(app, &labels)?)?;
 
     app.set_menu(menu)?;
 
@@ -333,20 +331,55 @@ pub fn set_app_menu(
     Ok(())
 }
 
+// Tauri's AboutMetadata only takes plain text. Keep the project link in
+// the standard About panel without dedicating the entire Help menu to it.
+fn about_credits(title: &str) -> Retained<NSAttributedString> {
+    // SAFETY: NSLinkAttributeName accepts an NSString containing a URL.
+    unsafe {
+        let attrs = NSDictionary::<NSString, AnyObject>::from_slices(
+            &[NSLinkAttributeName],
+            &[ns_string!("https://github.com/tw93/Pake")],
+        );
+        NSAttributedString::initWithString_attributes(
+            NSAttributedString::alloc(),
+            &NSString::from_str(title),
+            Some(&attrs),
+        )
+    }
+}
+
+fn show_about(app: &AppHandle) {
+    let name = app_product_name(app);
+    let _ = app.run_on_main_thread(move || {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        let labels = MenuLabels::for_language(UiLanguage::system(), &name);
+        let credits = about_credits(labels.built_with_pake);
+        // SAFETY: the standard panel expects NSString and NSAttributedString
+        // for its application name and credits, respectively, on the main thread.
+        unsafe {
+            let options = NSDictionary::<NSString, AnyObject>::from_slices(
+                &[NSAboutPanelOptionApplicationName, NSAboutPanelOptionCredits],
+                &[&NSString::from_str(&name), &credits],
+            );
+            NSApplication::sharedApplication(mtm).orderFrontStandardAboutPanelWithOptions(&options);
+        }
+    });
+}
+
 fn app_menu(
     app: &AppHandle<Wry>,
     product_name: &str,
     labels: &MenuLabels,
 ) -> tauri::Result<Submenu<Wry>> {
     let app_menu = Submenu::new(app, product_name, true)?;
-    let about_metadata = AboutMetadata {
-        name: Some(product_name.to_string()),
-        ..AboutMetadata::default()
-    };
-    app_menu.append(&PredefinedMenuItem::about(
+    app_menu.append(&MenuItem::with_id(
         app,
-        Some(&labels.about),
-        Some(about_metadata),
+        "about",
+        &labels.about,
+        true,
+        None::<&str>,
     )?)?;
     app_menu.append(&PredefinedMenuItem::separator(app)?)?;
     app_menu.append(&PredefinedMenuItem::services(app, Some(labels.services))?)?;
@@ -596,19 +629,6 @@ fn window_menu(app: &AppHandle<Wry>, labels: &MenuLabels) -> tauri::Result<Subme
     Ok(window_menu)
 }
 
-fn help_menu(app: &AppHandle<Wry>, labels: &MenuLabels) -> tauri::Result<Submenu<Wry>> {
-    let help_menu = Submenu::new(app, labels.help, true)?;
-    let github_item = MenuItem::with_id(
-        app,
-        "pake_github_link",
-        labels.built_with_pake,
-        true,
-        None::<&str>,
-    )?;
-    help_menu.append(&github_item)?;
-    Ok(help_menu)
-}
-
 /// Shows whether `window` stays on top in the Window menu. AppKit flips the
 /// check itself on a click, so this also corrects it when the toggle failed,
 /// and runs again whenever another window takes focus.
@@ -646,6 +666,7 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
         return;
     }
     match id {
+        "about" => show_about(app_handle),
         "new_window" | "new_tab" => {
             open_additional_window_safe(app_handle);
         }
@@ -655,11 +676,6 @@ pub fn handle_menu_click(app_handle: &AppHandle, id: &str) {
                     let _ = window.eval("window.print()");
                 }
             }
-        }
-        "pake_github_link" => {
-            let _ = app_handle
-                .opener()
-                .open_url("https://github.com/tw93/Pake", None::<&str>);
         }
         "reload" => {
             if let Some(window) = focused_webview_window(app_handle) {
@@ -773,8 +789,20 @@ mod tests {
             assert!(labels.quit.contains("Linear"));
             assert!(!labels.about.contains("Pake"));
             assert!(!labels.print.is_empty());
-            assert!(labels.built_with_pake.contains("Pake"));
-            assert!(!labels.built_with_pake.contains("Linear"));
+            let credits = about_credits(labels.built_with_pake);
+            assert_eq!(credits.string().to_string(), labels.built_with_pake);
+            // SAFETY: the localized credits are nonempty. No range is requested.
+            let link = unsafe {
+                credits.attribute_atIndex_effectiveRange(
+                    NSLinkAttributeName,
+                    0,
+                    std::ptr::null_mut(),
+                )
+            }
+            .unwrap()
+            .downcast::<NSString>()
+            .unwrap();
+            assert_eq!(link.to_string(), "https://github.com/tw93/Pake");
             assert!(!labels.clear_cache_restart.is_empty());
             assert!(!labels.open_url.is_empty());
         }

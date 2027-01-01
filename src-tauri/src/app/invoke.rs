@@ -1391,6 +1391,8 @@ pub async fn download_file(
                 }
                 if disk_failure {
                     show_download_toast(&window, MessageType::DirectoryFailure);
+                } else {
+                    show_download_toast(&window, MessageType::Failure);
                 }
                 return Err(error);
             }
