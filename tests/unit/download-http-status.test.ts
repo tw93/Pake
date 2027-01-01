@@ -53,7 +53,7 @@ describe('download HTTP status handling', () => {
     expect(helper).toContain('ErrorKind::AlreadyExists');
   });
 
-  it('reports disk write failures and removes the partial file', () => {
+  it('reports disk and stream failures and removes the partial file', () => {
     const downloadFn = downloadFunction();
     expect(downloadFn).toMatch(
       /file\.write_all\(&chunk\)\s*\.await\s*\.map_err\(\|e\| \(true,/,
@@ -68,6 +68,9 @@ describe('download HTTP status handling', () => {
     expect(failure).toContain('tokio::fs::remove_file(&file_path).await');
     expect(failure).toMatch(
       /if disk_failure \{\s*show_download_toast\(\s*&window,\s*MessageType::DirectoryFailure\s*\)/,
+    );
+    expect(failure).toMatch(
+      /else \{\s*show_download_toast\(\s*&window,\s*MessageType::Failure\s*\)/,
     );
   });
 
