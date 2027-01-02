@@ -7,6 +7,8 @@ function loadEventHelpers({
   withTauri = false,
   userAgent = "Mozilla/5.0",
   initialZoom = null,
+  builtZoom = undefined,
+  siteStorage = new Map(),
   downloadError = null,
   nativeDownloads = false,
   topWindow = null,
@@ -33,7 +35,7 @@ function loadEventHelpers({
   const eventListeners = {};
   const mutationObservers = new Map();
   const elementsById = new Map();
-  const localStorageValues = new Map();
+  const localStorageValues = siteStorage;
   if (initialZoom !== null) {
     localStorageValues.set("htmlZoom", initialZoom);
   }
@@ -133,7 +135,7 @@ function loadEventHelpers({
       close: nativeClose,
       isAuthLink: () => false,
       isAuthPopup: () => false,
-      pakeConfig: {},
+      pakeConfig: { zoom: builtZoom },
       pakeNativeDownloads: nativeDownloads,
     },
     document: {
@@ -801,6 +803,71 @@ describe("event link guard", () => {
       ["set_zoom", { percent: 100 }],
     ]);
     expect(context.localStorageValues.get("htmlZoom")).toBe("100%");
+  });
+
+  describe("zoom across rebuilds", () => {
+    // One launch of an app built with --zoom, on the site data of earlier ones.
+    const launch = (siteStorage, builtZoom, act = () => {}) => {
+      const context = loadEventHelpers({
+        withTauri: true,
+        siteStorage,
+        builtZoom,
+      });
+      runDomReady(context);
+      act(context);
+      const calls = context.invokeCalls.filter(([cmd]) => cmd === "set_zoom");
+      return calls.at(-1)?.[1].percent;
+    };
+
+    it("starts from the new --zoom after a rebuild", () => {
+      const site = new Map();
+      expect(launch(site, 80)).toBe(80);
+      expect(launch(site, 120)).toBe(120);
+      expect(launch(site, 120)).toBe(120);
+      // Back to the default: the page must not stay at 120%.
+      expect(launch(site, 100)).toBe(100);
+      expect(launch(site, 80)).toBe(80);
+    });
+
+    it("keeps the user's own zoom until --zoom changes", () => {
+      const site = new Map();
+      expect(launch(site, 80, (app) => app.zoomIn())).toBe(90);
+      expect(launch(site, 80)).toBe(90);
+      expect(launch(site, 120)).toBe(120);
+      expect(launch(site, 120, (app) => app.setZoom("100%"))).toBe(100);
+      expect(launch(site, 120)).toBe(100);
+    });
+
+    it("keeps the user's own zoom after the site cleared its storage", () => {
+      const site = new Map();
+      const signOut = (app) => {
+        site.clear();
+        app.setZoom("90%");
+      };
+      expect(launch(site, 80, signOut)).toBe(90);
+      expect(launch(site, 80)).toBe(90);
+    });
+
+    it("leaves an app without --zoom as it was", () => {
+      const site = new Map();
+      expect(launch(site, 100)).toBeUndefined();
+      expect(site.size).toBe(0);
+      // Saved by an earlier version, which stored no --zoom beside it.
+      site.set("htmlZoom", "130%");
+      expect(launch(site, 100)).toBe(130);
+    });
+
+    it("frees an app that an earlier version left on its first --zoom", () => {
+      const site = new Map([["htmlZoom", "80%"]]);
+      expect(launch(site, 120)).toBe(120);
+    });
+
+    it("applies --zoom where the site has no storage", () => {
+      const denied = () => {
+        throw new Error("SecurityError");
+      };
+      expect(launch({ get: denied, set: denied }, 80)).toBe(80);
+    });
   });
 
   it("bypasses javascript pseudo-links", () => {

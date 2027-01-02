@@ -56,6 +56,10 @@ const shortcuts = {
   ArrowDown: () => scrollTo(0, document.body.scrollHeight),
 };
 
+function builtInZoom() {
+  return window.pakeConfig?.zoom || 100;
+}
+
 function setZoom(zoom) {
   // Use native WebView zoom (WKWebView pageZoom / WebView2 ZoomFactor) instead of
   // CSS hacks. `transform: scale` and `html.style.zoom` break complex SPAs like
@@ -67,6 +71,7 @@ function setZoom(zoom) {
 
   try {
     window.localStorage.setItem("htmlZoom", normalizedZoom);
+    window.localStorage.setItem("htmlZoomDefault", String(builtInZoom()));
   } catch {}
 }
 
@@ -1838,15 +1843,22 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch (_) {}
 })();
 
+// Site data outlives a rebuild, so the saved zoom counts only for the --zoom it was
+// saved under; a rebuild with another --zoom starts from the new one. Earlier
+// versions noted no --zoom beside it: theirs counts as 100.
 function setDefaultZoom() {
-  let htmlZoom = null;
+  const builtZoom = builtInZoom();
+  let savedZoom = null;
+  let savedForZoom = null;
   try {
-    htmlZoom = window.localStorage.getItem("htmlZoom");
+    savedZoom = window.localStorage.getItem("htmlZoom");
+    savedForZoom =
+      Number(window.localStorage.getItem("htmlZoomDefault")) || 100;
   } catch {}
-  if (htmlZoom) {
-    setZoom(htmlZoom);
-  } else if (window.pakeConfig?.zoom && window.pakeConfig.zoom !== 100) {
-    setZoom(`${window.pakeConfig.zoom}%`);
+  if (savedZoom && savedForZoom === builtZoom) {
+    setZoom(savedZoom);
+  } else if (savedZoom || builtZoom !== 100) {
+    setZoom(`${builtZoom}%`);
   }
 }
 
