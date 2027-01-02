@@ -639,6 +639,22 @@ const PREVIEWABLE_MEDIA_EXTENSIONS = [
 // attribute, ?download / ?attachment query hints, or file extensions.
 const DOWNLOAD_PATH_PATTERNS = [];
 
+// Code hosts show a file or folder on a page named after it, so the
+// extension in the address is not what the server sends: saving
+// /owner/repo/blob/main/install.sh wrote GitHub's HTML as install.sh. The file
+// itself is under /raw/ or /resolve/, on GitHub also at the page with ?raw=true.
+const REPOSITORY_PAGE_PATTERNS = [
+  // A repository can be named like a file: github.com/acmesh-official/acme.sh.
+  /^(?:github|gitee)\.com\/[^/]+\/[^/]+(?:\/(?:tree|blob|blame|commits|edit|delete)\/.+)?$/,
+  // The owner can be missing: huggingface.co/gpt2/blob/main/merges.txt. The CLI
+  // installers under /cli/ are real files.
+  /^huggingface\.co\/(?!cli\/)(?:(?:datasets|spaces)\/)?(?:[^/]+\/)?[^/]+(?:\/(?:tree|blob|blame|commits|edit|delete)\/.+)?$/,
+  // GitLab, self-hosted too.
+  /\/-\/(?:tree|blob|blame|commits|edit)\//,
+  // Gitea and Forgejo, self-hosted too unless under a sub-path.
+  /^[^/]+\/[^/]+\/[^/]+\/(?:(?:src|blame|commits)\/(?:branch|commit|tag)|_edit|_delete)\//,
+];
+
 // User notification helper. Rust download_file already shows an in-page toast
 // on failure via show_toast, so avoid raising a second Web Notification (which
 // would also increment the Dock unread badge).
@@ -676,6 +692,15 @@ function isDownloadableFile(url) {
 
     if (hasDownloadHints) {
       return true;
+    }
+
+    if (
+      !urlObj.searchParams.has("raw") &&
+      REPOSITORY_PAGE_PATTERNS.some((pattern) =>
+        pattern.test(urlObj.hostname + urlObj.pathname),
+      )
+    ) {
+      return false;
     }
 
     return (
