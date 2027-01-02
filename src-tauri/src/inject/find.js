@@ -574,7 +574,7 @@
   }
 
   function next() {
-    if (!state.query && state.input?.value) {
+    if (state.input && state.input.value !== state.query) {
       runSearch(state.input.value);
     }
 
@@ -590,7 +590,7 @@
   }
 
   function previous() {
-    if (!state.query && state.input?.value) {
+    if (state.input && state.input.value !== state.query) {
       runSearch(state.input.value);
     }
 

@@ -348,6 +348,37 @@ describe("Find injection", () => {
     expect(result.activeIndex).toBe(0);
   });
 
+  it.each([
+    [false, 1],
+    [true, 2],
+  ])(
+    "uses the edited query on Enter before debounce (shift: %s)",
+    async (shiftKey, index) => {
+      vi.useFakeTimers();
+      try {
+        const context = loadFindScript({
+          nodes: [createTextNode("alpha beta beta beta", createElement("p"))],
+        });
+        const find = context.window.pakeFind;
+        find.open();
+        find.search("alpha");
+        const input =
+          context.document.getElementById("pake-find-panel").children[0];
+        input.value = "beta";
+        input.listeners.input[0]();
+        input.listeners.keydown[0](createKeyboardEvent("Enter", { shiftKey }));
+
+        const expected = { query: "beta", matchCount: 3, activeIndex: index };
+        expect(find.getState()).toMatchObject(expected);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(find.getState()).toMatchObject(expected);
+        find.close();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("clears matches on Escape", () => {
     const paragraph = createElement("p");
     const context = loadFindScript({
