@@ -326,6 +326,33 @@ describe('generateMacOSIcns', () => {
   });
 });
 
+it('draws a small SVG icon sharply', async () => {
+  vi.resetModules();
+  vi.doMock('@/utils/platform', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/utils/platform')>()),
+    IS_MAC: false,
+    IS_LINUX: true,
+    IS_WIN: false,
+  }));
+  try {
+    const { processIcon } = await import('@/options/icon');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pake-svg-'));
+    generatedIconDirs.push(dir);
+    const svg = path.join(dir, 'half.svg');
+    fs.writeFileSync(
+      svg,
+      '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="12" height="24" fill="#f00"/></svg>',
+    );
+    const result = await processIcon(svg, 'Svg App');
+    const alpha = await sharp(result!).extractChannel('alpha').raw().toBuffer();
+    const row = alpha.subarray(256 * 512, 257 * 512);
+    expect([row.length, row[250], row[261]]).toEqual([512, 255, 0]);
+  } finally {
+    vi.doUnmock('@/utils/platform');
+    vi.resetModules();
+  }
+});
+
 describe('icon source priority', () => {
   it('prefers dashboard-icons for matching public subdomain products', () => {
     expect(
