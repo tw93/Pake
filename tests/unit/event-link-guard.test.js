@@ -869,6 +869,83 @@ describe("event link guard", () => {
     ]);
   });
 
+  it("opens repository file pages instead of saving their HTML under the file name", () => {
+    const context = loadEventHelpers({ withTauri: true });
+    context.window.location.href = "https://github.com/nvm-sh/nvm";
+    runDomReady(context);
+
+    const event = makeClickEvent(
+      makeAnchor("https://github.com/nvm-sh/nvm/blob/master/install.sh", ""),
+    );
+    getClickGuard(context)(event);
+
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(event.stopImmediatePropagation).not.toHaveBeenCalled();
+    expect(context.invokeCalls).toEqual([]);
+
+    for (const page of [
+      "https://github.com/nvm-sh/nvm/blame/master/install.sh",
+      "https://github.com/nvm-sh/nvm/commits/master/install.sh",
+      "https://github.com/nvm-sh/nvm/edit/master/install.sh",
+      "https://github.com/nvm-sh/nvm/delete/master/install.sh",
+      "https://github.com/team/app/blob/feature/docs/guide.pdf#page=2",
+      "https://github.com/acmesh-official/acme.sh",
+      "https://github.com/acmesh-official/acme.sh?tab=readme-ov-file",
+      // "ai" is on the list for Illustrator files.
+      "https://github.com/huggingface/transformers/tree/main/.ai",
+      "https://gitee.com/mindspore/mindspore/blob/master/build.sh",
+      "https://huggingface.co/openai-community/gpt2/blob/main/merges.txt",
+      "https://huggingface.co/openai-community/gpt2/blame/main/merges.txt",
+      "https://huggingface.co/openai-community/gpt2/commits/main/merges.txt",
+      "https://huggingface.co/openai-community/gpt2/edit/main/merges.txt",
+      "https://huggingface.co/openai-community/gpt2/delete/main/merges.txt",
+      "https://huggingface.co/gpt2/blob/main/merges.txt",
+      "https://huggingface.co/datasets/team/data/blob/main/train.csv",
+      "https://huggingface.co/datasets/team/train.csv",
+      "https://huggingface.co/datasets/team/data/tree/main/part.db",
+      "https://huggingface.co/spaces/team/demo/blob/main/requirements.txt",
+      "https://gitlab.example.com/group/sub/app/-/blob/main/schema.sql?ref_type=heads",
+      "https://gitlab.example.com/group/app/-/tree/main/.ai",
+      "https://gitlab.example.com/group/app/-/blame/main/schema.sql#L1",
+      "https://gitlab.example.com/group/app/-/commits/main/schema.sql",
+      "https://gitlab.example.com/group/app/-/edit/main/schema.sql",
+      "https://codeberg.org/ziglang/zig/src/branch/master/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/src/commit/0a1b2c3/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/src/tag/0.9.0/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/blame/branch/master/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/commits/branch/master/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/_edit/master/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/_delete/master/CMakeLists.txt",
+    ]) {
+      expect(context.isDownloadableFile(page), page).toBe(false);
+    }
+  });
+
+  it("still downloads the files code hosts serve", () => {
+    const { isDownloadableFile } = loadEventHelpers();
+
+    for (const file of [
+      "https://github.com/nvm-sh/nvm/raw/refs/heads/master/install.sh",
+      "https://github.com/team/app/raw/main/tools/blob/main/install.sh",
+      "https://github.com/team/app/blob/main/docs/guide.pdf?raw=true",
+      "https://github.com/team/app/archive/refs/tags/v1.0.zip",
+      "https://github.com/user-attachments/files/1/report.pdf",
+      "https://gitee.com/mindspore/mindspore/raw/master/build.sh",
+      "https://huggingface.co/openai-community/gpt2/resolve/main/merges.txt",
+      "https://huggingface.co/datasets/team/data/resolve/main/train.csv",
+      "https://huggingface.co/cli/install.sh",
+      "https://gitlab.example.com/group/app/-/raw/main/schema.sql",
+      "https://codeberg.org/ziglang/zig/raw/branch/master/CMakeLists.txt",
+      "https://codeberg.org/ziglang/zig/archive/master.zip",
+      // Other sites use the same words in paths to real files.
+      "https://files.github.com/team/app/blob/main/guide.pdf",
+      "https://files.example.com/team/app/src/app.zip",
+      "https://files.example.com/api/v1/blob/42/report.pdf",
+    ]) {
+      expect(isDownloadableFile(file), file).toBe(true);
+    }
+  });
+
   it("navigates SPA routes under /assets/ instead of treating them as downloads", () => {
     const context = loadEventHelpers({ withTauri: true });
     context.window.location.href = "https://www.mexc.com/";
