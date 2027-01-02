@@ -3616,7 +3616,12 @@ async function preprocessIcon(inputPath) {
         const sharp = await loadSharp();
         const { path: tempDir } = await dir();
         const outputPath = path.join(tempDir, 'icon-normalized.png');
-        await sharp(inputPath).ensureAlpha().png().toFile(outputPath);
+        const image = sharp(inputPath);
+        if (extension === '.svg') {
+            // Draw it large at once: enlarging the pixels of a small SVG blurs it.
+            image.resize(1024, 1024, { fit: 'inside' });
+        }
+        await image.ensureAlpha().png().toFile(outputPath);
         return outputPath;
     }
     catch (error) {
